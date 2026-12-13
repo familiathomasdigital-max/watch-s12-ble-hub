@@ -1,0 +1,52 @@
+name: Build Unsigned iOS IPA (Capacitor)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies and build web app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Add iOS platform and configure Bluetooth permissions
+        run: |
+          npx cap add ios
+          /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string 'Conectar e controlar o Watch S12 via Bluetooth Low Energy.'" ios/App/App/Info.plist || \
+          /usr/libexec/PlistBuddy -c "Set :NSBluetoothAlwaysUsageDescription 'Conectar e controlar o Watch S12 via Bluetooth Low Energy.'" ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" ios/App/App/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string bluetooth-central" ios/App/App/Info.plist || true
+          npx cap sync ios
+
+      - name: Build unsigned iOS archive & IPA
+        run: |
+          xcodebuild -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -r WatchS12-unsigned.ipa Payload
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WatchS12-unsigned-ipa
+          path: WatchS12-unsigned.ipa
