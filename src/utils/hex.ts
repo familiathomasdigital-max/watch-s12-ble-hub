@@ -51,10 +51,25 @@ export function hexStringToBytes(input: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * Builds a candidate Bluetrum/Jieli test packet in the format `BC [OP] 01 01 00 01`
+ * Builds a valid Watch S12 (UA3) framed packet:
+ * `BC [OPCODE] 03 [LEN] [PAYLOAD...] [CHECKSUM]`
+ * where CHECKSUM = sum(PAYLOAD) & 0xFF (verified against BC48, BC64, BC6A captures).
+ */
+export function buildUa3Packet(opcode: number, payload: number[] = [0x01]): string {
+  const op = (opcode & 0xff).toString(16).padStart(2, '0').toUpperCase();
+  const len = (payload.length & 0xff).toString(16).padStart(2, '0').toUpperCase();
+  const payloadHex = payload
+    .map((b) => (b & 0xff).toString(16).padStart(2, '0').toUpperCase())
+    .join('');
+  const sum = payload.reduce((acc, b) => acc + (b & 0xff), 0) & 0xff;
+  const checksum = sum.toString(16).padStart(2, '0').toUpperCase();
+  return `BC${op}03${len}${payloadHex}${checksum}`;
+}
+
+/**
+ * Builds a candidate Bluetrum/Jieli test packet in the UA3 framed format
  * for safe manual probing on characteristic FF02.
  */
 export function buildProbePacket(opcode: number): string {
-  const opHex = (opcode & 0xff).toString(16).padStart(2, '0').toUpperCase();
-  return `BC${opHex}01010001`;
+  return buildUa3Packet(opcode, [0x01]);
 }

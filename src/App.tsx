@@ -274,10 +274,16 @@ export default function App() {
                 isConnected={ble.status === 'connected'}
                 triggers={triggers}
                 quickCommands={quickCommands}
+                isSniffing={ble.isSniffing}
+                lastSniffedHex={ble.lastSniffedHex}
                 onSendHex={ble.sendHexCommand}
+                onUpdateQuickCommands={setQuickCommands}
                 onTestTrigger={(trigger) => void executeTriggerAction(trigger, 'SIMULADO')}
                 onUpdateTrigger={handleUpdateTrigger}
-                onOpenAdvanced={() => setActiveTab('advanced')}
+                onAddTrigger={handleAddTrigger}
+                onStartSniffing={ble.startSniffing}
+                onCancelSniffing={ble.cancelSniffing}
+                onClearSniffedHex={ble.clearSniffedHex}
               />
             </div>
           ) : (
