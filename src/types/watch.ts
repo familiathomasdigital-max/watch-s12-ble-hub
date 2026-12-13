@@ -40,3 +40,16 @@ export interface BleLogEntry {
   message: string;
   isError?: boolean;
 }
+
+export interface WatchfaceOption {
+  id: string;
+  name: string;
+  style: 'digital' | 'sport' | 'analog' | 'minimal';
+  hex: string;
+}
+
+export interface QuickCommandsConfig {
+  findWatchHex: string;
+  syncTimeHex: string;
+  watchfaces: WatchfaceOption[];
+}

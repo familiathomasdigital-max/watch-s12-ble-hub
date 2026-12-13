@@ -19,6 +19,7 @@ interface ConnectionHeaderProps {
   lastHeartbeatHex: string | null;
   autoReconnect: boolean;
   isAlertRinging: boolean;
+  showTechnicalDetails?: boolean;
   onToggleAutoReconnect: (value: boolean) => void;
   onConnect: (acceptAllFallback?: boolean) => void;
   onDisconnect: () => void;
@@ -63,6 +64,7 @@ export function ConnectionHeader({
   lastHeartbeatHex,
   autoReconnect,
   isAlertRinging,
+  showTechnicalDetails = false,
   onToggleAutoReconnect,
   onConnect,
   onDisconnect,
@@ -81,10 +83,12 @@ export function ConnectionHeader({
           </div>
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-zinc-100">
-              Watch S12 <span className="font-mono text-xs font-normal text-zinc-400">(UA3)</span>
+              {deviceName || 'Relógio Herbert'}
             </h1>
             <p className="text-xs text-zinc-400">
-              {deviceName ? `Alvo: ${deviceName}` : 'Prefixo BLE: Relógio (Bluetrum/Jieli)'}
+              {showTechnicalDetails
+                ? 'Watch S12 (UA3) • Prefixo BLE: Relógio'
+                : 'Watch S12 • Controle Inteligente'}
             </p>
           </div>
         </div>
@@ -107,16 +111,29 @@ export function ConnectionHeader({
           />
           {lastHeartbeatAt ? (
             <span>
-              Heartbeat <code className="font-mono text-emerald-300">BC48</code> às{' '}
-              {new Date(lastHeartbeatAt).toLocaleTimeString('pt-BR')}
-              {lastHeartbeatHex && (
-                <span className="ml-1.5 hidden font-mono text-[11px] text-zinc-500 sm:inline">
-                  ({formatHexSpaced(lastHeartbeatHex)})
-                </span>
+              {showTechnicalDetails ? (
+                <>
+                  Heartbeat <code className="font-mono text-emerald-300">BC48</code> às{' '}
+                  {new Date(lastHeartbeatAt).toLocaleTimeString('pt-BR')}
+                  {lastHeartbeatHex && (
+                    <span className="ml-1.5 hidden font-mono text-[11px] text-zinc-500 sm:inline">
+                      ({formatHexSpaced(lastHeartbeatHex)})
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  Sinal ativo • atualizado às{' '}
+                  {new Date(lastHeartbeatAt).toLocaleTimeString('pt-BR')}
+                </>
               )}
             </span>
           ) : (
-            <span className="text-zinc-500">Aguardando Heartbeat BC48…</span>
+            <span className="text-zinc-500">
+              {showTechnicalDetails
+                ? 'Aguardando Heartbeat BC48…'
+                : 'Aguardando conexão com o relógio…'}
+            </span>
           )}
         </div>
 

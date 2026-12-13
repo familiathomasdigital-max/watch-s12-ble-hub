@@ -1,11 +1,11 @@
 import { KNOWN_PACKETS } from './ble';
-import type { TxFavorite, WatchTrigger } from '../types/watch';
+import type { QuickCommandsConfig, TxFavorite, WatchTrigger } from '../types/watch';
 
 export const DEFAULT_TRIGGERS: WatchTrigger[] = [
   {
     id: 'trigger-a-0x64',
-    name: 'Gatilho A — Botão Câmera / Ação 1',
-    description: 'Opcode 0x64 interceptado em FF03. Ideal para disparar Atalho iOS / Webhook.',
+    name: 'Botão Câmera / Atalho',
+    description: 'Acionado pelo botão de controle remoto do relógio.',
     hex: KNOWN_PACKETS.TRIGGER_A,
     actionType: 'webhook',
     webhookUrl: '',
@@ -16,8 +16,8 @@ export const DEFAULT_TRIGGERS: WatchTrigger[] = [
   },
   {
     id: 'trigger-b-0x6a',
-    name: 'Gatilho B — Encontrar Celular / Ação 2',
-    description: 'Opcode 0x6A interceptado em FF03. Toca alerta sonoro local e/ou Webhook.',
+    name: 'Botão Encontrar Celular',
+    description: 'Faz o iPhone tocar um alerta sonoro para você encontrá-lo.',
     hex: KNOWN_PACKETS.TRIGGER_B,
     actionType: 'sound',
     webhookUrl: '',
@@ -27,6 +27,17 @@ export const DEFAULT_TRIGGERS: WatchTrigger[] = [
     isBuiltin: true,
   },
 ];
+
+export const DEFAULT_QUICK_COMMANDS: QuickCommandsConfig = {
+  findWatchHex: '',
+  syncTimeHex: '',
+  watchfaces: [
+    { id: 'wf-1', name: 'Digital Clássica', style: 'digital', hex: '' },
+    { id: 'wf-2', name: 'Esportiva', style: 'sport', hex: '' },
+    { id: 'wf-3', name: 'Analógica', style: 'analog', hex: '' },
+    { id: 'wf-4', name: 'Minimalista', style: 'minimal', hex: '' },
+  ],
+};
 
 export const DEFAULT_TX_FAVORITES: TxFavorite[] = [
   {
