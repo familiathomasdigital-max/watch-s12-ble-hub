@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --accent-primary: #22d3ee;
+  accent-color: var(--accent-primary);
+}
+
+html {
+  background-color: #09090b;
+  color: #f4f4f5;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Prevent iOS Safari / Bluefy auto-zoom on input focus */
+input,
+select,
+textarea {
+  font-size: max(1rem, 1em);
+}
+
+/* Clear, high-contrast keyboard focus indicator */
+:focus-visible {
+  outline: 2px solid #22d3ee;
+  outline-offset: 2px;
+}
+
+/* Native details/summary accordion marker */
+details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details > summary .accordion-chevron {
+  transition: transform 0.2s ease;
+}
+
+details[open] > summary .accordion-chevron {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  details > summary .accordion-chevron,
+  .animate-pulse,
+  .animate-ping,
+  .animate-spin {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Subtle dark scrollbar */
+.hex-console-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #3f3f46 #18181b;
+}

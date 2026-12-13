@@ -1,0 +1,17 @@
+{
+  "name": "Watch S12 (UA3) BLE Hub",
+  "short_name": "Watch S12",
+  "description": "Controlador BLE e Hub de Automação para Watch S12 (UA3 / Bluetrum)",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
