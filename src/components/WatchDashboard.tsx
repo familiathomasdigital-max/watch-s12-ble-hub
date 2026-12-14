@@ -26,6 +26,7 @@ import type {
   WatchfaceOption,
 } from '../types/watch';
 import { buildSyncTimePacket, buildUa3Packet } from '../utils/hex';
+import { WatchfaceStudio } from './WatchfaceStudio';
 
 export type DashboardSection = 'device' | 'watchfaces' | 'automations';
 
@@ -637,60 +638,69 @@ export function WatchDashboard({
 
       {/* WATCHFACES GALLERY SECTION */}
       {section === 'watchfaces' && (
-        <section aria-labelledby="watchfaces-gallery-heading" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 id="watchfaces-gallery-heading" className="text-base font-semibold text-zinc-100">
-                Galeria de Mostradores
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Escolha o estilo da tela de hora do seu Watch S12.
-              </p>
+        <div className="space-y-6">
+          <WatchfaceStudio
+            isConnected={isConnected}
+            isUploading={uploadProgress !== null}
+            onUploadWatchface={onUploadWatchface}
+            onFeedback={setFeedback}
+          />
+
+          <section aria-labelledby="watchfaces-gallery-heading" className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 id="watchfaces-gallery-heading" className="text-base font-semibold text-zinc-100">
+                  Mostradores Prontos
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Ou aplique um mostrador pronto / arquivo .bin salvo.
+                </p>
+              </div>
+              <Sparkles className="h-5 w-5 text-cyan-400" aria-hidden="true" />
             </div>
-            <Sparkles className="h-5 w-5 text-cyan-400" aria-hidden="true" />
-          </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {quickCommands.watchfaces.map((face) => (
-              <button
-                key={face.id}
-                type="button"
-                aria-pressed={selectedFaceId === face.id}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {quickCommands.watchfaces.map((face) => (
+                <button
+                  key={face.id}
+                  type="button"
+                  aria-pressed={selectedFaceId === face.id}
+                  disabled={uploadProgress !== null}
+                  onClick={() => void handleSelectWatchface(face)}
+                  className={`flex flex-col items-center gap-3 rounded-3xl border p-4 text-center transition disabled:cursor-not-allowed disabled:opacity-55 ${
+                    selectedFaceId === face.id
+                      ? 'border-cyan-400 bg-cyan-500/10 shadow-lg shadow-cyan-950/30'
+                      : 'border-zinc-800 bg-zinc-900/75 hover:border-zinc-700'
+                  }`}
+                >
+                  <div className="flex h-24 w-20 items-center justify-center rounded-2xl border-2 border-zinc-700 bg-zinc-950 shadow-inner">
+                    <WatchfaceDial style={face.style} />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-zinc-100">{face.name}</p>
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      {face.binUrl || face.hex
+                        ? `Aplicar${face.sizeLabel ? ` (${face.sizeLabel})` : ''}`
+                        : 'Aguardando pacote'}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <label className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/50 px-4 py-3 text-xs font-semibold text-zinc-200 transition hover:border-cyan-500/50 hover:bg-zinc-900 focus-within:outline-2 focus-within:outline-cyan-400 focus-within:outline-offset-2">
+              <Upload className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+              <span>Enviar outro mostrador (.bin BCSDIAL)</span>
+              <input
+                type="file"
+                accept=".bin"
                 disabled={uploadProgress !== null}
-                onClick={() => void handleSelectWatchface(face)}
-                className={`flex flex-col items-center gap-3 rounded-3xl border p-4 text-center transition disabled:cursor-not-allowed disabled:opacity-55 ${
-                  selectedFaceId === face.id
-                    ? 'border-cyan-400 bg-cyan-500/10 shadow-lg shadow-cyan-950/30'
-                    : 'border-zinc-800 bg-zinc-900/75 hover:border-zinc-700'
-                }`}
-              >
-                <div className="flex h-24 w-20 items-center justify-center rounded-2xl border-2 border-zinc-700 bg-zinc-950 shadow-inner">
-                  <WatchfaceDial style={face.style} />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-zinc-100">{face.name}</p>
-                  <p className="mt-0.5 text-[11px] text-zinc-400">
-                    {face.binUrl || face.hex
-                      ? `Aplicar${face.sizeLabel ? ` (${face.sizeLabel})` : ''}`
-                      : 'Aguardando pacote'}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
-
-          <label className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/50 px-4 py-3 text-xs font-semibold text-zinc-200 transition hover:border-cyan-500/50 hover:bg-zinc-900 focus-within:outline-2 focus-within:outline-cyan-400 focus-within:outline-offset-2">
-            <Upload className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-            <span>Enviar outro mostrador (.bin BCSDIAL)</span>
-            <input
-              type="file"
-              accept=".bin"
-              disabled={uploadProgress !== null}
-              onChange={(e) => void handleCustomBinFile(e)}
-              className="sr-only"
-            />
-          </label>
-        </section>
+                onChange={(e) => void handleCustomBinFile(e)}
+                className="sr-only"
+              />
+            </label>
+          </section>
+        </div>
       )}
 
       {/* AUTOMATIONS / WATCH BUTTONS SECTION */}
