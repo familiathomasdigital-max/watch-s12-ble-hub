@@ -83,6 +83,12 @@ export function useWatchBLE({
   const nativeDeviceIdRef = useRef<string | null>(null);
   const nativeConnectedRef = useRef(false);
 
+  // Handshake waiter for dial upload (BCC803 / BCCA03)
+  const ackWaiterRef = useRef<{
+    prefix: string;
+    resolve: (hex: string) => void;
+  } | null>(null);
+
   const manualDisconnectRef = useRef(false);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
@@ -130,6 +136,12 @@ export function useWatchBLE({
         setLastHeartbeatHex(hex);
         appendLog('HB', channel, 'Heartbeat / Keep-Alive recebido', hex);
         return;
+      }
+
+      if (ackWaiterRef.current && hex.startsWith(ackWaiterRef.current.prefix)) {
+        const waiter = ackWaiterRef.current;
+        ackWaiterRef.current = null;
+        waiter.resolve(hex);
       }
 
       appendLog('RX', channel, `Pacote recebido (${hex.length / 2} bytes)`, hex);
@@ -611,6 +623,28 @@ export function useWatchBLE({
     [isNativeApp],
   );
 
+  const waitForNotificationPrefix = useCallback(
+    (prefix: string, timeoutMs: number): Promise<string | null> => {
+      return new Promise((resolve) => {
+        const timer = window.setTimeout(() => {
+          if (ackWaiterRef.current?.prefix === prefix) {
+            ackWaiterRef.current = null;
+          }
+          resolve(null);
+        }, timeoutMs);
+
+        ackWaiterRef.current = {
+          prefix,
+          resolve: (hex) => {
+            window.clearTimeout(timer);
+            resolve(hex);
+          },
+        };
+      });
+    },
+    [],
+  );
+
   const uploadWatchface = useCallback(
     async (
       binary: Uint8Array,
@@ -626,16 +660,32 @@ export function useWatchBLE({
         `Iniciando envio de mostrador (${binary.byteLength} bytes, ${chunkFrames.length} pacotes)...`,
       );
 
+      // Register waiter for BCC803 BEFORE sending BCC802
+      const readyPromise = waitForNotificationPrefix('BCC803', 6000);
+
       if (!(await sendRawBytesSilent(startFrame))) {
+        ackWaiterRef.current = null;
         appendLog('TX', 'FF02', 'Falha ao iniciar envio de mostrador.', undefined, true);
         return false;
       }
 
-      await sleep(150);
+      appendLog('SYS', 'FF03', 'Aguardando relógio preparar memória (BCC803)...');
+      const readyAck = await readyPromise;
+      if (readyAck) {
+        appendLog('SYS', 'FF03', 'Relógio pronto! Enviando blocos BCC9...', readyAck);
+      } else {
+        appendLog('SYS', 'FF03', 'Timeout BCC803 — continuando envio...', undefined, true);
+      }
+
+      let donePromise: Promise<string | null> | null = null;
 
       for (let i = 0; i < chunkFrames.length; i++) {
+        if (i === chunkFrames.length - 1) {
+          donePromise = waitForNotificationPrefix('BCCA03', 3000);
+        }
         const ok = await sendRawBytesSilent(chunkFrames[i]);
         if (!ok) {
+          ackWaiterRef.current = null;
           appendLog(
             'TX',
             'FF02',
@@ -648,11 +698,11 @@ export function useWatchBLE({
         if (i % 10 === 0 || i === chunkFrames.length - 1) {
           onProgress?.(Math.round(((i + 1) / chunkFrames.length) * 100));
         }
-        // Small pacing delay so Bluefy / iOS BLE queue stays stable
-        await sleep(12);
+        await sleep(15);
       }
 
-      await sleep(120);
+      if (donePromise) await donePromise;
+      await sleep(100);
       const committed = await sendRawBytesSilent(commitFrame);
       if (committed) {
         appendLog('TX', 'FF02', 'Mostrador enviado e aplicado com sucesso!');
@@ -661,7 +711,7 @@ export function useWatchBLE({
       }
       return committed;
     },
-    [appendLog, sendRawBytesSilent],
+    [appendLog, sendRawBytesSilent, waitForNotificationPrefix],
   );
 
   const startSniffing = useCallback(() => {
