@@ -263,6 +263,7 @@ export default function App() {
               isSniffing={ble.isSniffing}
               lastSniffedHex={ble.lastSniffedHex}
               onSendHex={ble.sendHexCommand}
+              onUploadWatchface={ble.uploadWatchface}
               onUpdateQuickCommands={setQuickCommands}
               onTestTrigger={(trigger) => void executeTriggerAction(trigger, 'SIMULADO')}
               onUpdateTrigger={handleUpdateTrigger}

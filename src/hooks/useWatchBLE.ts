@@ -9,7 +9,12 @@ import {
   PACKET_PREFIXES,
 } from '../constants/ble';
 import type { BleLogEntry, ConnectionStatus, LogDirection } from '../types/watch';
-import { dataViewToHex, formatHexSpaced, hexStringToBytes } from '../utils/hex';
+import {
+  buildWatchfaceUploadFrames,
+  dataViewToHex,
+  formatHexSpaced,
+  hexStringToBytes,
+} from '../utils/hex';
 
 const MAX_LOG_ENTRIES = 150;
 const MAX_RECONNECT_ATTEMPTS = 5;
@@ -33,6 +38,10 @@ export interface UseWatchBLEReturn {
   connect: (acceptAllFallback?: boolean) => Promise<void>;
   disconnect: () => void;
   sendHexCommand: (hex: string) => Promise<boolean>;
+  uploadWatchface: (
+    binary: Uint8Array,
+    onProgress?: (pct: number) => void,
+  ) => Promise<boolean>;
   startSniffing: () => void;
   cancelSniffing: () => void;
   clearSniffedHex: () => void;
@@ -567,6 +576,94 @@ export function useWatchBLE({
     [appendLog, isNativeApp],
   );
 
+  const sendRawBytesSilent = useCallback(
+    async (bytes: Uint8Array<ArrayBuffer>): Promise<boolean> => {
+      if (isNativeApp) {
+        const deviceId = nativeDeviceIdRef.current;
+        if (!deviceId || !nativeConnectedRef.current) return false;
+        const dataView = new DataView(bytes.buffer);
+        try {
+          await BleClient.writeWithoutResponse(
+            deviceId,
+            GATT_SERVICES.PRIMARY,
+            GATT_CHARACTERISTICS.TX,
+            dataView,
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      const txChar = txCharRef.current;
+      if (!txChar || !webDeviceRef.current?.gatt?.connected) return false;
+      try {
+        if (typeof txChar.writeValueWithoutResponse === 'function') {
+          await txChar.writeValueWithoutResponse(bytes);
+        } else {
+          await txChar.writeValue(bytes);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [isNativeApp],
+  );
+
+  const uploadWatchface = useCallback(
+    async (
+      binary: Uint8Array,
+      onProgress?: (pct: number) => void,
+    ): Promise<boolean> => {
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const { startFrame, chunkFrames, commitFrame } =
+        buildWatchfaceUploadFrames(binary);
+
+      appendLog(
+        'TX',
+        'FF02',
+        `Iniciando envio de mostrador (${binary.byteLength} bytes, ${chunkFrames.length} pacotes)...`,
+      );
+
+      if (!(await sendRawBytesSilent(startFrame))) {
+        appendLog('TX', 'FF02', 'Falha ao iniciar envio de mostrador.', undefined, true);
+        return false;
+      }
+
+      await sleep(150);
+
+      for (let i = 0; i < chunkFrames.length; i++) {
+        const ok = await sendRawBytesSilent(chunkFrames[i]);
+        if (!ok) {
+          appendLog(
+            'TX',
+            'FF02',
+            `Falha no pacote ${i + 1}/${chunkFrames.length} do mostrador.`,
+            undefined,
+            true,
+          );
+          return false;
+        }
+        if (i % 10 === 0 || i === chunkFrames.length - 1) {
+          onProgress?.(Math.round(((i + 1) / chunkFrames.length) * 100));
+        }
+        // Small pacing delay so Bluefy / iOS BLE queue stays stable
+        await sleep(12);
+      }
+
+      await sleep(120);
+      const committed = await sendRawBytesSilent(commitFrame);
+      if (committed) {
+        appendLog('TX', 'FF02', 'Mostrador enviado e aplicado com sucesso!');
+      } else {
+        appendLog('TX', 'FF02', 'Falha ao confirmar mostrador (BCCA).', undefined, true);
+      }
+      return committed;
+    },
+    [appendLog, sendRawBytesSilent],
+  );
+
   const startSniffing = useCallback(() => {
     setLastSniffedHex(null);
     setIsSniffing(true);
@@ -613,6 +710,7 @@ export function useWatchBLE({
     connect,
     disconnect,
     sendHexCommand,
+    uploadWatchface,
     startSniffing,
     cancelSniffing,
     clearSniffedHex,

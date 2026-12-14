@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   Clock,
+  Loader2,
   Palette,
   Play,
   Plus,
@@ -13,16 +14,18 @@ import {
   RotateCcw,
   Smartphone,
   Sparkles,
+  Upload,
   Volume2,
   X,
 } from 'lucide-react';
+import { REAL_TX_COMMANDS } from '../constants/ble';
 import type {
   QuickCommandsConfig,
   TriggerActionType,
   WatchTrigger,
   WatchfaceOption,
 } from '../types/watch';
-import { buildUa3Packet } from '../utils/hex';
+import { buildSyncTimePacket, buildUa3Packet } from '../utils/hex';
 
 export type DashboardSection = 'device' | 'watchfaces' | 'automations';
 
@@ -34,6 +37,10 @@ interface WatchDashboardProps {
   isSniffing: boolean;
   lastSniffedHex: string | null;
   onSendHex: (hex: string) => Promise<boolean>;
+  onUploadWatchface: (
+    binary: Uint8Array,
+    onProgress?: (pct: number) => void,
+  ) => Promise<boolean>;
   onUpdateQuickCommands: (next: QuickCommandsConfig) => void;
   onTestTrigger: (trigger: WatchTrigger) => void;
   onUpdateTrigger: (id: string, patch: Partial<WatchTrigger>) => void;
@@ -113,6 +120,7 @@ export function WatchDashboard({
   isSniffing,
   lastSniffedHex,
   onSendHex,
+  onUploadWatchface,
   onUpdateQuickCommands,
   onTestTrigger,
   onUpdateTrigger,
@@ -125,6 +133,8 @@ export function WatchDashboard({
   const [selectedFaceId, setSelectedFaceId] = useState<string>('wf-1');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [expandedTriggerId, setExpandedTriggerId] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadingName, setUploadingName] = useState<string | null>(null);
 
   const [calibrating, setCalibrating] = useState<CalibrationTarget | null>(null);
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -185,17 +195,29 @@ export function WatchDashboard({
   };
 
   const handleQuickCommand = async (hex: string, target: CalibrationTarget) => {
-    if (!hex.trim()) {
+    if (!isConnected) {
+      setFeedback('Conecte o relógio primeiro para enviar este comando.');
+      return;
+    }
+
+    let packetToSend = hex.trim();
+    if (target.type === 'findWatch' && !packetToSend) {
+      packetToSend = REAL_TX_COMMANDS.FIND_WATCH;
+    } else if (target.type === 'syncTime') {
+      packetToSend =
+        !packetToSend || packetToSend === 'DYNAMIC_SYNC_TIME'
+          ? buildSyncTimePacket()
+          : packetToSend;
+    }
+
+    if (!packetToSend) {
       setCalibrating(target);
       setCandidateIndex(0);
       setLastTestedPacket(null);
       return;
     }
-    if (!isConnected) {
-      setFeedback('Conecte o relógio primeiro para enviar este comando.');
-      return;
-    }
-    const ok = await onSendHex(hex);
+
+    const ok = await onSendHex(packetToSend);
     if (ok) {
       setFeedback(`"${target.label}" enviado para o relógio!`);
     }
@@ -203,19 +225,70 @@ export function WatchDashboard({
 
   const handleSelectWatchface = async (face: WatchfaceOption) => {
     setSelectedFaceId(face.id);
-    if (!face.hex.trim()) {
-      setFeedback(
-        `Mostrador "${face.name}" selecionado. Assim que extrairmos os pacotes do Moto G22, este botão aplicará direto no seu relógio.`,
-      );
-      return;
-    }
+    if (uploadProgress !== null) return;
+
     if (!isConnected) {
-      setFeedback('Conecte o relógio para aplicar este mostrador.');
+      setFeedback('Conecte o relógio primeiro para trocar a tela de hora.');
       return;
     }
-    const ok = await onSendHex(face.hex);
-    if (ok) {
-      setFeedback(`Mostrador "${face.name}" aplicado!`);
+
+    if (face.binUrl) {
+      try {
+        setUploadingName(face.name);
+        setUploadProgress(0);
+        const resp = await fetch(face.binUrl);
+        if (!resp.ok) throw new Error('Arquivo do mostrador não encontrado.');
+        const buf = new Uint8Array(await resp.arrayBuffer());
+        const ok = await onUploadWatchface(buf, (pct) => setUploadProgress(pct));
+        setUploadProgress(null);
+        setUploadingName(null);
+        setFeedback(
+          ok
+            ? `Mostrador "${face.name}" aplicado no seu Watch S12!`
+            : `Falha ao enviar "${face.name}". Tente novamente perto do relógio.`,
+        );
+      } catch (err) {
+        setUploadProgress(null);
+        setUploadingName(null);
+        setFeedback(
+          err instanceof Error ? err.message : 'Erro ao carregar mostrador.',
+        );
+      }
+      return;
+    }
+
+    if (face.hex.trim()) {
+      const ok = await onSendHex(face.hex);
+      if (ok) {
+        setFeedback(`Mostrador "${face.name}" aplicado!`);
+      }
+    }
+  };
+
+  const handleCustomBinFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!isConnected) {
+      setFeedback('Conecte o relógio primeiro para enviar um mostrador .bin.');
+      return;
+    }
+    try {
+      setUploadingName(file.name);
+      setUploadProgress(0);
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const ok = await onUploadWatchface(buf, (pct) => setUploadProgress(pct));
+      setUploadProgress(null);
+      setUploadingName(null);
+      setFeedback(
+        ok
+          ? `Mostrador "${file.name}" aplicado no seu Watch S12!`
+          : `Falha ao enviar "${file.name}".`,
+      );
+    } catch {
+      setUploadProgress(null);
+      setUploadingName(null);
+      setFeedback('Erro ao ler o arquivo .bin.');
     }
   };
 
@@ -259,6 +332,28 @@ export function WatchDashboard({
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
+        </div>
+      )}
+
+      {uploadProgress !== null && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="space-y-2 rounded-2xl border border-cyan-500/40 bg-zinc-900 p-4"
+        >
+          <div className="flex items-center justify-between text-xs">
+            <span className="inline-flex items-center gap-2 font-semibold text-cyan-300">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Enviando {uploadingName} para o relógio…
+            </span>
+            <span className="font-mono font-bold text-white">{uploadProgress}%</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
+            <div
+              className="h-full rounded-full bg-cyan-400 transition-all duration-150"
+              style={{ width: `${uploadProgress}%` }}
+            />
+          </div>
         </div>
       )}
 
@@ -507,12 +602,25 @@ export function WatchDashboard({
                 <div>
                   <p className="text-xs font-semibold text-zinc-100">{face.name}</p>
                   <p className="mt-0.5 text-[11px] text-zinc-400">
-                    {face.hex ? 'Pronto para aplicar' : 'Aguardando pacote'}
+                    {face.binUrl || face.hex
+                      ? `Aplicar${face.sizeLabel ? ` (${face.sizeLabel})` : ''}`
+                      : 'Aguardando pacote'}
                   </p>
                 </div>
               </button>
             ))}
           </div>
+
+          <label className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/50 px-4 py-3 text-xs font-semibold text-zinc-200 transition hover:border-cyan-500/50 hover:bg-zinc-900">
+            <Upload className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+            <span>Enviar outro mostrador (.bin BCSDIAL)</span>
+            <input
+              type="file"
+              accept=".bin"
+              onChange={(e) => void handleCustomBinFile(e)}
+              className="sr-only"
+            />
+          </label>
         </section>
       )}
 

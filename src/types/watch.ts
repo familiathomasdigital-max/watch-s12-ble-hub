@@ -46,6 +46,8 @@ export interface WatchfaceOption {
   name: string;
   style: 'digital' | 'sport' | 'analog' | 'minimal' | 'neon' | 'classic';
   hex: string;
+  binUrl?: string;
+  sizeLabel?: string;
 }
 
 export interface QuickCommandsConfig {

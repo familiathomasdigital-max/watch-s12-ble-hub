@@ -1,4 +1,4 @@
-import { KNOWN_PACKETS } from './ble';
+import { KNOWN_PACKETS, REAL_TX_COMMANDS } from './ble';
 import type { QuickCommandsConfig, TxFavorite, WatchTrigger } from '../types/watch';
 
 export const DEFAULT_TRIGGERS: WatchTrigger[] = [
@@ -29,41 +29,59 @@ export const DEFAULT_TRIGGERS: WatchTrigger[] = [
 ];
 
 export const DEFAULT_QUICK_COMMANDS: QuickCommandsConfig = {
-  findWatchHex: '',
-  syncTimeHex: '',
+  findWatchHex: REAL_TX_COMMANDS.FIND_WATCH,
+  syncTimeHex: 'DYNAMIC_SYNC_TIME',
   watchfaces: [
-    { id: 'wf-1', name: 'Digital Clássica', style: 'digital', hex: '' },
-    { id: 'wf-2', name: 'Esportiva Pro', style: 'sport', hex: '' },
-    { id: 'wf-3', name: 'Analógica Ouro', style: 'analog', hex: '' },
-    { id: 'wf-4', name: 'Minimalista', style: 'minimal', hex: '' },
-    { id: 'wf-5', name: 'Neon Cyber', style: 'neon', hex: '' },
-    { id: 'wf-6', name: 'Executiva', style: 'classic', hex: '' },
+    {
+      id: 'wf-1',
+      name: 'Mostrador 1',
+      style: 'digital',
+      hex: '',
+      binUrl: './watchfaces/dial-1.bin',
+      sizeLabel: '135 KB',
+    },
+    {
+      id: 'wf-2',
+      name: 'Mostrador 2',
+      style: 'sport',
+      hex: '',
+      binUrl: './watchfaces/dial-2.bin',
+      sizeLabel: '445 KB',
+    },
+    {
+      id: 'wf-3',
+      name: 'Mostrador 3',
+      style: 'minimal',
+      hex: '',
+      binUrl: './watchfaces/dial-3.bin',
+      sizeLabel: '112 KB',
+    },
   ],
 };
 
 export const DEFAULT_TX_FAVORITES: TxFavorite[] = [
   {
-    id: 'fav-probe-01',
-    label: 'Probe 0x01',
-    hex: 'BC0101010001',
-    note: 'Teste base Opcode 0x01 em FF02',
+    id: 'fav-find-watch',
+    label: 'Vibrar Relógio',
+    hex: REAL_TX_COMMANDS.FIND_WATCH,
+    note: 'Comando real MActivePro (Encontrar)',
   },
   {
-    id: 'fav-probe-02',
-    label: 'Probe 0x02',
-    hex: 'BC0201010001',
-    note: 'Teste base Opcode 0x02 em FF02',
+    id: 'fav-fw',
+    label: 'Ver Firmware',
+    hex: REAL_TX_COMMANDS.QUERY_FIRMWARE,
+    note: 'Consulta versão (NJ-LJ5-2.2.1)',
   },
   {
-    id: 'fav-probe-vibrate-44',
-    label: 'Probe 0x44',
-    hex: 'BC4401010001',
-    note: 'Candidato a alerta/vibração Bluetrum',
+    id: 'fav-hb',
+    label: 'Pedir Status',
+    hex: REAL_TX_COMMANDS.QUERY_HEARTBEAT,
+    note: 'Solicita heartbeat BC48',
   },
   {
-    id: 'fav-probe-find-6a',
-    label: 'Eco 0x6A',
-    hex: 'BC6A03010101',
-    note: 'Espelho do pacote Encontrar',
+    id: 'fav-model',
+    label: 'Ver Modelo',
+    hex: REAL_TX_COMMANDS.QUERY_MODEL,
+    note: 'Consulta modelo (LJ5)',
   },
 ];

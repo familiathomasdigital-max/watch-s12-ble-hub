@@ -45,9 +45,17 @@ export const KNOWN_PACKETS = {
   TRIGGER_B: 'BC6A03010101',
 } as const;
 
+export const REAL_TX_COMMANDS = {
+  FIND_WATCH: 'AA210000F0F0F0F0',
+  QUERY_FIRMWARE: 'BC3E01010000',
+  QUERY_MODEL: 'BC3C01010000',
+  QUERY_HEARTBEAT: 'BC4801010000',
+  WATCHFACE_COMMIT: 'BCCA02010505',
+} as const;
+
 export const STORAGE_KEYS = {
   TRIGGERS: 'watch_s12_triggers_v1',
   TX_FAVORITES: 'watch_s12_tx_favorites_v1',
   AUTO_RECONNECT: 'watch_s12_auto_reconnect_v1',
-  QUICK_COMMANDS: 'watch_s12_quick_commands_v1',
+  QUICK_COMMANDS: 'watch_s12_quick_commands_v2',
 } as const;
