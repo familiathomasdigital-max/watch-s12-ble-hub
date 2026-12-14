@@ -92,10 +92,13 @@ export function buildSyncTimePacket(date = new Date()): string {
 }
 
 /**
- * Builds the BCC8 start packet, BCC9 160-byte chunk packets, and BCCA commit packet
- * for uploading a BCSDIAL watchface binary over FF02.
+ * Builds the BCC8 start packet, BCC9 chunk packets (default 230B matching MActivePro),
+ * and BCCA commit packet for uploading a BCSDIAL watchface binary over FF02.
  */
-export function buildWatchfaceUploadFrames(binary: Uint8Array): {
+export function buildWatchfaceUploadFrames(
+  binary: Uint8Array,
+  chunkSize = 230,
+): {
   startFrame: Uint8Array<ArrayBuffer>;
   chunkFrames: Uint8Array<ArrayBuffer>[];
   commitFrame: Uint8Array<ArrayBuffer>;
@@ -103,8 +106,7 @@ export function buildWatchfaceUploadFrames(binary: Uint8Array): {
   if (binary.byteLength === 0) {
     throw new Error('O arquivo do mostrador está vazio.');
   }
-  // 160 bytes data + 7 bytes framing = 167 bytes (fits safely inside iOS/Bluefy 185B MTU)
-  const CHUNK_SIZE = 160;
+  const CHUNK_SIZE = chunkSize;
   const totalSize = binary.byteLength;
   const totalChunks = Math.ceil(totalSize / CHUNK_SIZE);
 

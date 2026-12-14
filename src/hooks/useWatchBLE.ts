@@ -93,6 +93,8 @@ export function useWatchBLE({
     timer: number;
     resolve: (hex: string | null) => void;
   } | null>(null);
+  const missingChunkRef = useRef<number | null>(null);
+  const uploadAbortedByWatchRef = useRef(false);
   const isUploadingRef = useRef(false);
 
   const manualDisconnectRef = useRef(false);
@@ -166,6 +168,15 @@ export function useWatchBLE({
 
       // Handle watchface upload handshake & flash-erase progress quietly
       if (channel === 'FF03' && isUploadingRef.current) {
+        if (hex.startsWith('BCCA030301') && hex.length >= 14) {
+          // Watch requests retransmission starting at chunk index (2B LE)
+          const lo = Number.parseInt(hex.slice(10, 12), 16);
+          const hi = Number.parseInt(hex.slice(12, 14), 16);
+          missingChunkRef.current = lo | (hi << 8);
+        } else if (hex.startsWith('BCCA030304')) {
+          uploadAbortedByWatchRef.current = true;
+        }
+
         if (
           ackWaiterRef.current &&
           hex.startsWith(ackWaiterRef.current.prefix)
@@ -751,6 +762,8 @@ export function useWatchBLE({
 
       const { startFrame, chunkFrames, commitFrame } = frames;
       isUploadingRef.current = true;
+      missingChunkRef.current = null;
+      uploadAbortedByWatchRef.current = false;
       setUploadingName(label);
       setUploadProgress(0);
       setLastError(null);
@@ -759,7 +772,7 @@ export function useWatchBLE({
         appendLog(
           'TX',
           'FF02',
-          `Iniciando envio de mostrador (${binary.byteLength} bytes, ${chunkFrames.length} pacotes)...`,
+          `Iniciando envio de mostrador (${binary.byteLength} bytes, ${chunkFrames.length} pacotes de 230B)...`,
         );
 
         const readyPromise = waitForNotificationPrefix('BCC803', 6000);
@@ -780,14 +793,41 @@ export function useWatchBLE({
           appendLog('SYS', 'FF03', msg, undefined, true);
           return false;
         }
-        appendLog('SYS', 'FF03', 'Relógio pronto! Enviando blocos BCC9...', readyAck);
+        appendLog('SYS', 'FF03', 'Relógio pronto! Enviando blocos BCC9 (230B)...', readyAck);
 
         let donePromise: Promise<string | null> | null = null;
+        let retries = 0;
+        const MAX_RETRIES = 25;
 
         for (let i = 0; i < chunkFrames.length; i++) {
-          if (i === chunkFrames.length - 1) {
-            donePromise = waitForNotificationPrefix('BCCA03', 3500);
+          if (uploadAbortedByWatchRef.current) {
+            const msg = 'O relógio cancelou o recebimento do mostrador (BCCA030304).';
+            setLastError(msg);
+            appendLog('SYS', 'FF03', msg, undefined, true);
+            return false;
           }
+
+          // If watch requested retransmission of an earlier chunk, rewind to it
+          if (missingChunkRef.current !== null) {
+            const targetIdx = missingChunkRef.current;
+            missingChunkRef.current = null;
+            if (targetIdx < chunkFrames.length && retries < MAX_RETRIES) {
+              retries++;
+              appendLog(
+                'SYS',
+                'FF03',
+                `Relógio pediu reenvio a partir do bloco ${targetIdx + 1}/${chunkFrames.length} (tentativa ${retries})`,
+              );
+              i = targetIdx - 1;
+              await sleep(40);
+              continue;
+            }
+          }
+
+          if (i === chunkFrames.length - 1) {
+            donePromise = waitForNotificationPrefix('BCCA03', 4000);
+          }
+
           const res = await sendRawBytesSilent(chunkFrames[i]);
           if (!res.ok) {
             cancelPendingAckWaiter();
@@ -796,16 +836,24 @@ export function useWatchBLE({
             appendLog('TX', 'FF02', msg, undefined, true);
             return false;
           }
+
           if (i % 10 === 0 || i === chunkFrames.length - 1) {
             setUploadProgress(Math.round(((i + 1) / chunkFrames.length) * 100));
           }
-          await sleep(18);
+          await sleep(22);
         }
 
         if (donePromise) {
           const doneAck = await donePromise;
-          if (doneAck) {
-            appendLog('SYS', 'FF03', 'Recepção confirmada pelo relógio (BCCA03).', doneAck);
+          if (doneAck?.startsWith('BCCA030300')) {
+            appendLog('SYS', 'FF03', 'Integridade 100% confirmada pelo relógio (BCCA030300).', doneAck);
+          } else if (doneAck) {
+            const msg = `Relógio retornou erro na verificação final (${doneAck}).`;
+            setLastError(msg);
+            appendLog('SYS', 'FF03', msg, doneAck, true);
+            return false;
+          } else {
+            appendLog('SYS', 'FF03', 'Sem resposta BCCA03 final — tentando confirmar mesmo assim...', undefined, true);
           }
         }
 
@@ -822,6 +870,8 @@ export function useWatchBLE({
         return false;
       } finally {
         cancelPendingAckWaiter();
+        missingChunkRef.current = null;
+        uploadAbortedByWatchRef.current = false;
         isUploadingRef.current = false;
         setUploadProgress(null);
         setUploadingName(null);
