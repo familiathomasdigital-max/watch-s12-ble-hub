@@ -697,9 +697,8 @@ export function useWatchBLE({
         if (i === chunkFrames.length - 1) {
           donePromise = waitForNotificationPrefix('BCCA03', 3000);
         }
-        // Use writeWithResponse every 16 chunks to flush the iOS/Bluefy BLE queue
-        const syncBarrier = i % 16 === 15;
-        const ok = await sendRawBytesSilent(chunkFrames[i], syncBarrier);
+        // Always use writeWithoutResponse (TX_WCMD 0x52), matching MActivePro
+        const ok = await sendRawBytesSilent(chunkFrames[i], false);
         if (!ok) {
           ackWaiterRef.current = null;
           appendLog(
@@ -714,7 +713,7 @@ export function useWatchBLE({
         if (i % 10 === 0 || i === chunkFrames.length - 1) {
           onProgress?.(Math.round(((i + 1) / chunkFrames.length) * 100));
         }
-        await sleep(20);
+        await sleep(18);
       }
 
       if (donePromise) await donePromise;
