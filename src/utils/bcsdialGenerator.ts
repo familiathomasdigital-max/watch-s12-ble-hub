@@ -398,9 +398,12 @@ export function generateCustomBcsdial(config: WatchfaceStudioConfig): Uint8Array
   let currentRel = 0;
 
   const addSpriteData = (w: number, h: number, fmt: number, buf: Uint8Array) => {
+    // CRITICAL: Pad every sprite to 4-byte boundary to prevent ARM/Jieli MCU HardFault on uint32 rowTable reads
+    const pad = (4 - (buf.byteLength % 4)) % 4;
+    const alignedBuf = pad === 0 ? buf : concatBytes([buf, new Uint8Array(pad)]);
     const rel = currentRel;
-    spriteDataChunks.push(buf);
-    currentRel += buf.byteLength;
+    spriteDataChunks.push(alignedBuf);
+    currentRel += alignedBuf.byteLength;
     return { w, h, rel, fmt };
   };
 

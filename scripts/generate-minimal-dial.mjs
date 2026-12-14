@@ -385,9 +385,12 @@ const spriteTableEntries = [];
 let currentRel = 0;
 
 function addSpriteData(w, h, fmt, buf) {
+  // CRITICAL: 4-byte align every sprite so the MCU never hits an unaligned uint32 rowTable read
+  const pad = (4 - (buf.length % 4)) % 4;
+  const alignedBuf = pad === 0 ? buf : Buffer.concat([buf, Buffer.alloc(pad)]);
   const rel = currentRel;
-  spriteDataChunks.push(buf);
-  currentRel += buf.length;
+  spriteDataChunks.push(alignedBuf);
+  currentRel += alignedBuf.length;
   return { w, h, rel, fmt };
 }
 
