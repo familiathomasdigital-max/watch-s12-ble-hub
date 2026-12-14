@@ -44,7 +44,7 @@ export interface BleLogEntry {
 export interface WatchfaceOption {
   id: string;
   name: string;
-  style: 'digital' | 'sport' | 'analog' | 'minimal';
+  style: 'digital' | 'sport' | 'analog' | 'minimal' | 'neon' | 'classic';
   hex: string;
 }
 

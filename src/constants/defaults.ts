@@ -33,9 +33,11 @@ export const DEFAULT_QUICK_COMMANDS: QuickCommandsConfig = {
   syncTimeHex: '',
   watchfaces: [
     { id: 'wf-1', name: 'Digital Clássica', style: 'digital', hex: '' },
-    { id: 'wf-2', name: 'Esportiva', style: 'sport', hex: '' },
-    { id: 'wf-3', name: 'Analógica', style: 'analog', hex: '' },
+    { id: 'wf-2', name: 'Esportiva Pro', style: 'sport', hex: '' },
+    { id: 'wf-3', name: 'Analógica Ouro', style: 'analog', hex: '' },
     { id: 'wf-4', name: 'Minimalista', style: 'minimal', hex: '' },
+    { id: 'wf-5', name: 'Neon Cyber', style: 'neon', hex: '' },
+    { id: 'wf-6', name: 'Executiva', style: 'classic', hex: '' },
   ],
 };
 

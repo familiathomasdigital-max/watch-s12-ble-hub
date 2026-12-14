@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
+  Bell,
   BellRing,
   Camera,
   Check,
+  ChevronRight,
   Clock,
+  Palette,
   Play,
   Plus,
   Radio,
@@ -11,7 +14,6 @@ import {
   Smartphone,
   Sparkles,
   Volume2,
-  Watch,
   X,
 } from 'lucide-react';
 import type {
@@ -22,7 +24,10 @@ import type {
 } from '../types/watch';
 import { buildUa3Packet } from '../utils/hex';
 
+export type DashboardSection = 'device' | 'watchfaces' | 'automations';
+
 interface WatchDashboardProps {
+  section: DashboardSection;
   isConnected: boolean;
   triggers: WatchTrigger[];
   quickCommands: QuickCommandsConfig;
@@ -36,9 +41,9 @@ interface WatchDashboardProps {
   onStartSniffing: () => void;
   onCancelSniffing: () => void;
   onClearSniffedHex: () => void;
+  onNavigateSection: (section: DashboardSection) => void;
 }
 
-// Safe candidate opcodes to try for Find Watch / Sync Time / Watchfaces on FF02
 const FIND_WATCH_CANDIDATE_OPCODES = [0x6a, 0x44, 0x45, 0x50, 0x51, 0x6b, 0x70, 0x20, 0x21, 0x05];
 const SYNC_TIME_CANDIDATE_OPCODES = [0x01, 0x02, 0x10, 0x11, 0x30, 0x31, 0x40, 0x41];
 const WATCHFACE_CANDIDATE_OPCODES = [0x74, 0x75, 0x76, 0x77, 0x80, 0x81, 0x82, 0x83];
@@ -48,93 +53,60 @@ type CalibrationTarget =
   | { type: 'syncTime'; label: string }
   | { type: 'watchface'; id: string; label: string };
 
-function WatchfacePreview({
-  option,
-  isActive,
-  isConfigured,
-  isConnected,
-  onSelect,
-}: {
-  option: WatchfaceOption;
-  isActive: boolean;
-  isConfigured: boolean;
-  isConnected: boolean;
-  onSelect: () => void;
-}) {
-  const renderDial = () => {
-    switch (option.style) {
-      case 'digital':
-        return (
-          <div className="flex flex-col items-center justify-center">
-            <span className="font-mono text-lg font-bold tracking-tight text-cyan-300">
-              20:06
-            </span>
-            <span className="text-[10px] uppercase tracking-widest text-zinc-400">
-              DOM 13
-            </span>
+function WatchfaceDial({ style }: { style: WatchfaceOption['style'] }) {
+  switch (style) {
+    case 'digital':
+      return (
+        <div className="flex flex-col items-center justify-center">
+          <span className="font-mono text-lg font-bold tracking-tight text-cyan-300">21:41</span>
+          <span className="text-[10px] uppercase tracking-widest text-zinc-400">DOM 13</span>
+        </div>
+      );
+    case 'sport':
+      return (
+        <div className="flex flex-col items-center justify-center gap-0.5">
+          <span className="font-mono text-base font-extrabold text-emerald-300">21:41</span>
+          <div className="flex items-center gap-1.5 text-[9px] text-zinc-400">
+            <span>♥ 76</span>
+            <span>• 5.4k</span>
           </div>
-        );
-      case 'sport':
-        return (
-          <div className="flex flex-col items-center justify-center gap-0.5">
-            <span className="font-mono text-base font-extrabold text-emerald-300">
-              20:06
-            </span>
-            <div className="flex items-center gap-1.5 text-[9px] text-zinc-400">
-              <span>♥ 78</span>
-              <span>• 4.2k</span>
-            </div>
-          </div>
-        );
-      case 'analog':
-        return (
-          <div className="relative flex h-11 w-11 items-center justify-center rounded-full border-2 border-amber-400/60 bg-zinc-900">
-            <span className="absolute h-3.5 w-0.5 origin-bottom -translate-y-1.5 rotate-45 rounded-full bg-amber-300" />
-            <span className="absolute h-2.5 w-0.5 origin-bottom -translate-y-1 -rotate-12 rounded-full bg-zinc-100" />
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-          </div>
-        );
-      case 'minimal':
-        return (
-          <div className="flex flex-col items-center justify-center">
-            <span className="text-base font-light tracking-widest text-zinc-100">
-              20 06
-            </span>
-            <span className="mt-1 h-0.5 w-6 rounded-full bg-cyan-400/70" />
-          </div>
-        );
-    }
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={`flex flex-col items-center gap-2.5 rounded-2xl border p-3 text-center transition ${
-        isActive
-          ? 'border-cyan-400 bg-cyan-500/10 shadow-md shadow-cyan-950/40'
-          : 'border-zinc-800 bg-zinc-900/75 hover:border-zinc-700 hover:bg-zinc-900'
-      }`}
-    >
-      <div className="flex h-20 w-16 items-center justify-center rounded-2xl border-2 border-zinc-700 bg-zinc-950 shadow-inner">
-        {renderDial()}
-      </div>
-
-      <div className="space-y-0.5">
-        <p className="text-xs font-semibold text-zinc-100">{option.name}</p>
-        <p className="text-[11px] text-zinc-400">
-          {!isConfigured
-            ? 'Toque para configurar'
-            : isConnected
-              ? 'Toque para aplicar'
-              : 'Conecte para aplicar'}
-        </p>
-      </div>
-    </button>
-  );
+        </div>
+      );
+    case 'analog':
+      return (
+        <div className="relative flex h-11 w-11 items-center justify-center rounded-full border-2 border-amber-400/70 bg-zinc-900">
+          <span className="absolute h-3.5 w-0.5 origin-bottom -translate-y-1.5 rotate-45 rounded-full bg-amber-300" />
+          <span className="absolute h-2.5 w-0.5 origin-bottom -translate-y-1 -rotate-12 rounded-full bg-zinc-100" />
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+        </div>
+      );
+    case 'minimal':
+      return (
+        <div className="flex flex-col items-center justify-center">
+          <span className="text-base font-light tracking-widest text-zinc-100">21 41</span>
+          <span className="mt-1 h-0.5 w-6 rounded-full bg-cyan-400/70" />
+        </div>
+      );
+    case 'neon':
+      return (
+        <div className="flex flex-col items-center justify-center">
+          <span className="font-mono text-lg font-black text-fuchsia-400">21:41</span>
+          <span className="text-[9px] font-semibold tracking-widest text-cyan-300">CYBER</span>
+        </div>
+      );
+    case 'classic':
+      return (
+        <div className="relative flex h-11 w-11 items-center justify-center rounded-full border border-zinc-500 bg-zinc-950">
+          <span className="absolute h-3 w-0.5 origin-bottom -translate-y-1.5 rotate-90 rounded-full bg-zinc-200" />
+          <span className="absolute h-4 w-0.5 origin-bottom -translate-y-2 rotate-12 rounded-full bg-cyan-400" />
+          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+        </div>
+      );
+  }
 }
 
 export function WatchDashboard({
+  section,
   isConnected,
   triggers,
   quickCommands,
@@ -148,16 +120,16 @@ export function WatchDashboard({
   onStartSniffing,
   onCancelSniffing,
   onClearSniffedHex,
+  onNavigateSection,
 }: WatchDashboardProps) {
   const [selectedFaceId, setSelectedFaceId] = useState<string>('wf-1');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [expandedTriggerId, setExpandedTriggerId] = useState<string | null>(null);
 
-  // Guided 1-tap calibration wizard state (zero hex shown to user)
   const [calibrating, setCalibrating] = useState<CalibrationTarget | null>(null);
   const [candidateIndex, setCandidateIndex] = useState(0);
   const [lastTestedPacket, setLastTestedPacket] = useState<string | null>(null);
 
-  // Easy "Add Watch Button" state
   const [newBtnName, setNewBtnName] = useState('');
   const [newBtnAction, setNewBtnAction] = useState<TriggerActionType>('sound');
   const [newBtnWebhook, setNewBtnWebhook] = useState('');
@@ -212,23 +184,15 @@ export function WatchDashboard({
     setLastTestedPacket(null);
   };
 
-  const startCalibration = (target: CalibrationTarget) => {
-    setCalibrating(target);
-    setCandidateIndex(0);
-    setLastTestedPacket(null);
-    setFeedback(null);
-  };
-
-  const handleQuickCommand = async (
-    hex: string,
-    target: CalibrationTarget,
-  ) => {
+  const handleQuickCommand = async (hex: string, target: CalibrationTarget) => {
     if (!hex.trim()) {
-      startCalibration(target);
+      setCalibrating(target);
+      setCandidateIndex(0);
+      setLastTestedPacket(null);
       return;
     }
     if (!isConnected) {
-      setFeedback('Conecte o relógio primeiro para usar este controle.');
+      setFeedback('Conecte o relógio primeiro para enviar este comando.');
       return;
     }
     const ok = await onSendHex(hex);
@@ -240,11 +204,9 @@ export function WatchDashboard({
   const handleSelectWatchface = async (face: WatchfaceOption) => {
     setSelectedFaceId(face.id);
     if (!face.hex.trim()) {
-      startCalibration({
-        type: 'watchface',
-        id: face.id,
-        label: `Mostrador ${face.name}`,
-      });
+      setFeedback(
+        `Mostrador "${face.name}" selecionado. Assim que extrairmos os pacotes do Moto G22, este botão aplicará direto no seu relógio.`,
+      );
       return;
     }
     if (!isConnected) {
@@ -274,12 +236,14 @@ export function WatchDashboard({
     setNewBtnName('');
     setNewBtnWebhook('');
     onClearSniffedHex();
-    setFeedback('Novo botão do relógio salvo com sucesso!');
+    setFeedback('Novo botão salvo com sucesso!');
   };
 
+  const cameraTrigger = triggers[0];
+  const findPhoneTrigger = triggers[1];
+
   return (
-    <div className="space-y-6">
-      {/* Friendly Feedback Banner */}
+    <div className="space-y-5">
       {feedback && (
         <div
           role="status"
@@ -298,7 +262,6 @@ export function WatchDashboard({
         </div>
       )}
 
-      {/* Guided 1-Tap Calibration Wizard (No Hex Required!) */}
       {calibrating && (
         <section
           aria-label="Assistente de configuração rápida"
@@ -310,40 +273,35 @@ export function WatchDashboard({
                 Configuração Rápida
               </p>
               <h2 className="mt-0.5 text-sm font-semibold text-white">
-                Descobrir comando para: {calibrating.label}
+                {calibrating.label}
               </h2>
             </div>
             <button
               type="button"
               onClick={() => setCalibrating(null)}
               aria-label="Fechar assistente"
-              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-
-          <p className="text-xs leading-relaxed text-zinc-300">
-            Olhe para o relógio no seu pulso e toque em <strong>Testar no Relógio</strong>. Quando o relógio responder (vibrar ou mudar a tela), toque em <strong>Funcionou! Salvar</strong>.
+          <p className="text-xs text-zinc-300">
+            Toque em <strong>Testar no Relógio</strong>. Quando o relógio responder no pulso, toque em <strong>Funcionou! Salvar</strong>.
           </p>
-
           <div className="flex flex-col gap-2 sm:flex-row">
             <button
               type="button"
               onClick={() => void handleTestNextCandidate()}
-              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 text-sm font-semibold text-zinc-950 transition hover:bg-cyan-400"
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 text-xs font-semibold text-zinc-950 hover:bg-cyan-400"
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              {lastTestedPacket
-                ? `Testar Próximo (${candidateIndex}/${getCandidateList(calibrating).length})`
-                : 'Testar no Relógio'}
+              Testar no Relógio
             </button>
-
             {lastTestedPacket && (
               <button
                 type="button"
                 onClick={handleSaveCalibrated}
-                className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400"
+                className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
                 Funcionou! Salvar
@@ -353,343 +311,437 @@ export function WatchDashboard({
         </section>
       )}
 
-      {/* Quick Watch Actions */}
-      <section aria-labelledby="quick-actions-heading" className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 id="quick-actions-heading" className="text-base font-semibold text-zinc-100">
-            Controles do Relógio
-          </h2>
-          <span className="text-xs text-zinc-400">
-            {isConnected ? 'Conectado ao pulso' : 'Conecte acima para enviar'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() =>
-              void handleQuickCommand(quickCommands.findWatchHex, {
-                type: 'findWatch',
-                label: 'Encontrar Relógio',
-              })
-            }
-            className="flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3.5 text-left transition hover:border-cyan-500/40 hover:bg-zinc-900"
-          >
-            <div className="flex w-full items-center justify-between">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
-                <BellRing className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                  quickCommands.findWatchHex
-                    ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'bg-zinc-800 text-zinc-400'
-                }`}
-              >
-                {quickCommands.findWatchHex ? 'Pronto' : 'Configurar'}
-              </span>
-            </div>
-            <div className="mt-2">
-              <p className="text-sm font-semibold text-zinc-100">Encontrar Relógio</p>
-              <p className="text-xs text-zinc-400">Fazer o pulso vibrar</p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              void handleQuickCommand(quickCommands.syncTimeHex, {
-                type: 'syncTime',
-                label: 'Sincronizar Hora',
-              })
-            }
-            className="flex min-h-[88px] flex-col items-start justify-between rounded-2xl border border-zinc-800 bg-zinc-900/80 p-3.5 text-left transition hover:border-cyan-500/40 hover:bg-zinc-900"
-          >
-            <div className="flex w-full items-center justify-between">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/15 text-violet-400">
-                <Clock className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                  quickCommands.syncTimeHex
-                    ? 'bg-emerald-500/15 text-emerald-300'
-                    : 'bg-zinc-800 text-zinc-400'
-                }`}
-              >
-                {quickCommands.syncTimeHex ? 'Pronto' : 'Configurar'}
-              </span>
-            </div>
-            <div className="mt-2">
-              <p className="text-sm font-semibold text-zinc-100">Sincronizar Hora</p>
-              <p className="text-xs text-zinc-400">Ajustar data e relógio</p>
-            </div>
-          </button>
-        </div>
-      </section>
-
-      {/* Watchfaces Gallery */}
-      <section aria-labelledby="watchfaces-heading" className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 id="watchfaces-heading" className="text-base font-semibold text-zinc-100">
-              Tela de Hora (Watchfaces)
-            </h2>
-            <p className="text-xs text-zinc-400">
-              Toque em um mostrador para aplicar ou configurar no seu relógio.
-            </p>
-          </div>
-          <Sparkles className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {quickCommands.watchfaces.map((face) => (
-            <WatchfacePreview
-              key={face.id}
-              option={face}
-              isActive={selectedFaceId === face.id}
-              isConfigured={Boolean(face.hex.trim())}
-              isConnected={isConnected}
-              onSelect={() => void handleSelectWatchface(face)}
-            />
-          ))}
-        </div>
-
-        <p className="flex items-center gap-2 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 px-3.5 py-2.5 text-xs text-zinc-400">
-          <Watch className="h-4 w-4 shrink-0 text-cyan-400" aria-hidden="true" />
-          <span>
-            Dica: você pode alternar entre os mostradores salvos no relógio usando o assistente acima.
-          </span>
-        </p>
-      </section>
-
-      {/* Consumer-Friendly Watch Buttons / Shortcuts */}
-      <section aria-labelledby="buttons-heading" className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 id="buttons-heading" className="text-base font-semibold text-zinc-100">
-              Botões do Relógio
-            </h2>
-            <p className="text-xs text-zinc-400">
-              Personalize o que o iPhone faz quando você aperta o relógio.
-            </p>
-          </div>
-
-          {isSniffing ? (
-            <button
-              type="button"
-              onClick={onCancelSniffing}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200"
-            >
-              <Radio className="h-3.5 w-3.5 animate-pulse text-amber-400" aria-hidden="true" />
-              Aperte no relógio… (Cancelar)
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onStartSniffing}
-              disabled={!isConnected}
-              title={!isConnected ? 'Conecte o relógio acima para aprender um botão' : undefined}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Aprender Botão
-            </button>
-          )}
-        </div>
-
-        {/* Friendly New Button Form (No Hex Displayed) */}
-        {lastSniffedHex && (
-          <form
-            onSubmit={handleSaveNewButton}
-            className="space-y-3 rounded-2xl border border-cyan-500/50 bg-cyan-950/25 p-4"
-          >
+      {/* DEVICE HOME SECTION (MActivePro-style) */}
+      {section === 'device' && (
+        <>
+          {/* Watchfaces Preview Strip */}
+          <section aria-labelledby="home-faces-heading" className="space-y-3 rounded-3xl border border-zinc-800/80 bg-zinc-900/60 p-4">
             <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-cyan-200">
-                Botão detectado! Escolha o que ele vai fazer:
-              </p>
+              <div className="flex items-center gap-2">
+                <Palette className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                <h2 id="home-faces-heading" className="text-sm font-semibold text-zinc-100">
+                  Mercado de Mostradores
+                </h2>
+              </div>
               <button
                 type="button"
-                onClick={onClearSniffedHex}
-                aria-label="Cancelar"
-                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800"
+                onClick={() => onNavigateSection('watchfaces')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-cyan-400 hover:text-cyan-300"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                Ver todos
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label htmlFor="easy-btn-name" className="block text-xs font-medium text-zinc-300">
-                  Nome do Botão
-                </label>
-                <input
-                  id="easy-btn-name"
-                  type="text"
-                  required
-                  value={newBtnName}
-                  onChange={(e) => setNewBtnName(e.target.value)}
-                  className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100"
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="easy-btn-action" className="block text-xs font-medium text-zinc-300">
-                  Ação no Celular
-                </label>
-                <select
-                  id="easy-btn-action"
-                  value={newBtnAction}
-                  onChange={(e) => setNewBtnAction(e.target.value as TriggerActionType)}
-                  className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100"
+            <div className="grid grid-cols-3 gap-2.5">
+              {quickCommands.watchfaces.slice(0, 3).map((face) => (
+                <button
+                  key={face.id}
+                  type="button"
+                  onClick={() => void handleSelectWatchface(face)}
+                  className={`flex flex-col items-center gap-2 rounded-2xl border p-2.5 transition ${
+                    selectedFaceId === face.id
+                      ? 'border-cyan-400 bg-cyan-500/10'
+                      : 'border-zinc-800 bg-zinc-950/70 hover:border-zinc-700'
+                  }`}
                 >
-                  <option value="sound">Tocar Alarme no iPhone</option>
-                  <option value="webhook">Disparar Atalho iOS / Link</option>
-                  <option value="both">Alarme + Atalho iOS</option>
-                </select>
-              </div>
+                  <div className="flex h-16 w-14 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950">
+                    <WatchfaceDial style={face.style} />
+                  </div>
+                  <span className="truncate text-[11px] font-medium text-zinc-200">
+                    {face.name}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* MActivePro-style Feature Grid */}
+          <section aria-labelledby="features-grid-heading" className="space-y-3">
+            <h2 id="features-grid-heading" className="px-1 text-sm font-semibold text-zinc-300">
+              Funções do Dispositivo
+            </h2>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() =>
+                  void handleQuickCommand(quickCommands.findWatchHex, {
+                    type: 'findWatch',
+                    label: 'Encontrar Relógio',
+                  })
+                }
+                className="flex min-h-[76px] items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/75 p-3.5 text-left transition hover:border-cyan-500/40"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-400">
+                  <BellRing className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-zinc-100">Encontrar</p>
+                  <p className="text-[11px] text-zinc-400">Vibrar relógio</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void handleQuickCommand(quickCommands.syncTimeHex, {
+                    type: 'syncTime',
+                    label: 'Sincronizar Hora',
+                  })
+                }
+                className="flex min-h-[76px] items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/75 p-3.5 text-left transition hover:border-violet-500/40"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-500/15 text-violet-400">
+                  <Clock className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-zinc-100">Sincronizar</p>
+                  <p className="text-[11px] text-zinc-400">Data e hora</p>
+                </div>
+              </button>
+
+              {cameraTrigger && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('automations')}
+                  className="flex min-h-[76px] items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/75 p-3.5 text-left transition hover:border-amber-500/40"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
+                    <Camera className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold text-zinc-100">Câmera / Atalho</p>
+                    <p className="text-[11px] text-zinc-400">
+                      {cameraTrigger.triggerCount} disparos
+                    </p>
+                  </div>
+                </button>
+              )}
+
+              {findPhoneTrigger && (
+                <button
+                  type="button"
+                  onClick={() => onTestTrigger(findPhoneTrigger)}
+                  className="flex min-h-[76px] items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/75 p-3.5 text-left transition hover:border-emerald-500/40"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                    <Smartphone className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold text-zinc-100">Achar Celular</p>
+                    <p className="text-[11px] text-zinc-400">Testar alarme</p>
+                  </div>
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* MActivePro-style Settings List */}
+          <section aria-labelledby="settings-list-heading" className="overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-900/70">
+            <h2 id="settings-list-heading" className="sr-only">
+              Configurações rápidas
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigateSection('automations')}
+              className="flex min-h-[56px] w-full items-center justify-between border-b border-zinc-800/80 px-4 py-3 text-left transition hover:bg-zinc-800/50"
+            >
+              <span className="flex items-center gap-3 text-sm font-medium text-zinc-100">
+                <Bell className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                Botões do Relógio e Atalhos iOS
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
+                {triggers.length} configurados
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateSection('watchfaces')}
+              className="flex min-h-[56px] w-full items-center justify-between px-4 py-3 text-left transition hover:bg-zinc-800/50"
+            >
+              <span className="flex items-center gap-3 text-sm font-medium text-zinc-100">
+                <Sparkles className="h-4 w-4 text-violet-400" aria-hidden="true" />
+                Configuração de Mostradores
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
+                {quickCommands.watchfaces.length} estilos
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </span>
+            </button>
+          </section>
+        </>
+      )}
+
+      {/* WATCHFACES GALLERY SECTION */}
+      {section === 'watchfaces' && (
+        <section aria-labelledby="watchfaces-gallery-heading" className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 id="watchfaces-gallery-heading" className="text-base font-semibold text-zinc-100">
+                Galeria de Mostradores
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Escolha o estilo da tela de hora do seu Watch S12.
+              </p>
+            </div>
+            <Sparkles className="h-5 w-5 text-cyan-400" aria-hidden="true" />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {quickCommands.watchfaces.map((face) => (
+              <button
+                key={face.id}
+                type="button"
+                onClick={() => void handleSelectWatchface(face)}
+                className={`flex flex-col items-center gap-3 rounded-3xl border p-4 text-center transition ${
+                  selectedFaceId === face.id
+                    ? 'border-cyan-400 bg-cyan-500/10 shadow-lg shadow-cyan-950/30'
+                    : 'border-zinc-800 bg-zinc-900/75 hover:border-zinc-700'
+                }`}
+              >
+                <div className="flex h-24 w-20 items-center justify-center rounded-2xl border-2 border-zinc-700 bg-zinc-950 shadow-inner">
+                  <WatchfaceDial style={face.style} />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-zinc-100">{face.name}</p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    {face.hex ? 'Pronto para aplicar' : 'Aguardando pacote'}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* AUTOMATIONS / WATCH BUTTONS SECTION */}
+      {section === 'automations' && (
+        <section aria-labelledby="automations-heading" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 id="automations-heading" className="text-base font-semibold text-zinc-100">
+                Botões do Relógio
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Configure o que o iPhone executa ao apertar o relógio.
+              </p>
             </div>
 
-            {(newBtnAction === 'webhook' || newBtnAction === 'both') && (
-              <div className="space-y-1">
-                <label htmlFor="easy-btn-url" className="block text-xs font-medium text-zinc-300">
-                  Link da Automação / Atalho
-                </label>
-                <input
-                  id="easy-btn-url"
-                  type="url"
-                  value={newBtnWebhook}
-                  onChange={(e) => setNewBtnWebhook(e.target.value)}
-                  placeholder="https://..."
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  className="min-h-[48px] w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100 placeholder:text-zinc-600"
-                />
-              </div>
-            )}
-
-            <button
-              type="submit"
-              className="inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-cyan-500 px-4 text-sm font-semibold text-zinc-950 hover:bg-cyan-400"
-            >
-              Salvar Botão
-            </button>
-          </form>
-        )}
-
-        <div className="space-y-3">
-          {triggers.map((trigger, index) => {
-            const nameId = `simple-name-${trigger.id}`;
-            const actionId = `simple-action-${trigger.id}`;
-            const urlId = `simple-url-${trigger.id}`;
-            const isSound = trigger.actionType === 'sound' || trigger.actionType === 'both';
-            const isWebhook = trigger.actionType === 'webhook' || trigger.actionType === 'both';
-
-            return (
-              <article
-                key={trigger.id}
-                className="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/75 p-4"
+            {isSniffing ? (
+              <button
+                type="button"
+                onClick={onCancelSniffing}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-500/50 bg-amber-500/15 px-3 text-xs font-semibold text-amber-200"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-950 text-cyan-400">
-                      {index === 0 ? (
-                        <Camera className="h-5 w-5" aria-hidden="true" />
-                      ) : (
-                        <Smartphone className="h-5 w-5" aria-hidden="true" />
+                <Radio className="h-3.5 w-3.5 animate-pulse text-amber-400" aria-hidden="true" />
+                Aperte no relógio… (Cancelar)
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onStartSniffing}
+                disabled={!isConnected}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Aprender Botão
+              </button>
+            )}
+          </div>
+
+          {lastSniffedHex && (
+            <form
+              onSubmit={handleSaveNewButton}
+              className="space-y-3 rounded-2xl border border-cyan-500/50 bg-cyan-950/25 p-4"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-semibold text-cyan-200">
+                  Botão detectado! Configure abaixo:
+                </p>
+                <button
+                  type="button"
+                  onClick={onClearSniffedHex}
+                  aria-label="Cancelar"
+                  className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor="auto-btn-name" className="block text-xs font-medium text-zinc-300">
+                    Nome do Botão
+                  </label>
+                  <input
+                    id="auto-btn-name"
+                    type="text"
+                    required
+                    value={newBtnName}
+                    onChange={(e) => setNewBtnName(e.target.value)}
+                    className="min-h-[44px] w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="auto-btn-action" className="block text-xs font-medium text-zinc-300">
+                    Ação
+                  </label>
+                  <select
+                    id="auto-btn-action"
+                    value={newBtnAction}
+                    onChange={(e) => setNewBtnAction(e.target.value as TriggerActionType)}
+                    className="min-h-[44px] w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100"
+                  >
+                    <option value="sound">Tocar Alarme no iPhone</option>
+                    <option value="webhook">Disparar Atalho / Link</option>
+                    <option value="both">Alarme + Atalho</option>
+                  </select>
+                </div>
+              </div>
+              {(newBtnAction === 'webhook' || newBtnAction === 'both') && (
+                <div className="space-y-1">
+                  <label htmlFor="auto-btn-url" className="block text-xs font-medium text-zinc-300">
+                    Link do Atalho / Automação
+                  </label>
+                  <input
+                    id="auto-btn-url"
+                    type="url"
+                    value={newBtnWebhook}
+                    onChange={(e) => setNewBtnWebhook(e.target.value)}
+                    placeholder="https://..."
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    className="min-h-[44px] w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 text-sm text-zinc-100"
+                  />
+                </div>
+              )}
+              <button
+                type="submit"
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-cyan-500 px-4 text-sm font-semibold text-zinc-950 hover:bg-cyan-400"
+              >
+                Salvar Botão
+              </button>
+            </form>
+          )}
+
+          <div className="space-y-3">
+            {triggers.map((trigger, index) => {
+              const isExpanded = expandedTriggerId === trigger.id;
+              const nameId = `auto-name-${trigger.id}`;
+              const actionId = `auto-action-${trigger.id}`;
+              const urlId = `auto-url-${trigger.id}`;
+              const isSound = trigger.actionType === 'sound' || trigger.actionType === 'both';
+              const isWebhook = trigger.actionType === 'webhook' || trigger.actionType === 'both';
+
+              return (
+                <article
+                  key={trigger.id}
+                  className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/75"
+                >
+                  <div className="flex items-center justify-between gap-3 p-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedTriggerId(isExpanded ? null : trigger.id)
+                      }
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-950 text-cyan-400">
+                        {index === 0 ? (
+                          <Camera className="h-5 w-5" aria-hidden="true" />
+                        ) : (
+                          <Smartphone className="h-5 w-5" aria-hidden="true" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-zinc-100">
+                          {trigger.name}
+                        </h3>
+                        <p className="inline-flex items-center gap-1 text-xs text-zinc-400">
+                          {isSound && <Volume2 className="h-3 w-3 text-emerald-400" aria-hidden="true" />}
+                          <span>{trigger.triggerCount} acionamentos • Toque para editar</span>
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onTestTrigger(trigger)}
+                      className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3 text-xs font-semibold text-zinc-100 hover:bg-zinc-700"
+                    >
+                      <Play className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+                      Testar
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="space-y-3 border-t border-zinc-800/80 bg-zinc-950/50 p-4">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <label htmlFor={nameId} className="block text-xs font-medium text-zinc-400">
+                            Nome
+                          </label>
+                          <input
+                            id={nameId}
+                            type="text"
+                            value={trigger.name}
+                            onChange={(e) => onUpdateTrigger(trigger.id, { name: e.target.value })}
+                            className="min-h-[44px] w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 text-sm text-zinc-100"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label htmlFor={actionId} className="block text-xs font-medium text-zinc-400">
+                            O que fazer ao apertar
+                          </label>
+                          <select
+                            id={actionId}
+                            value={trigger.actionType}
+                            onChange={(e) =>
+                              onUpdateTrigger(trigger.id, {
+                                actionType: e.target.value as TriggerActionType,
+                              })
+                            }
+                            className="min-h-[44px] w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 text-sm text-zinc-100"
+                          >
+                            <option value="sound">Tocar Alarme no iPhone</option>
+                            <option value="webhook">Executar Atalho / Link</option>
+                            <option value="both">Alarme + Atalho / Link</option>
+                            <option value="log">Apenas Contar</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {isWebhook && (
+                        <div className="space-y-1">
+                          <label htmlFor={urlId} className="block text-xs font-medium text-zinc-400">
+                            Link do Atalho / Automação
+                          </label>
+                          <input
+                            id={urlId}
+                            type="url"
+                            value={trigger.webhookUrl}
+                            onChange={(e) =>
+                              onUpdateTrigger(trigger.id, { webhookUrl: e.target.value })
+                            }
+                            placeholder="https://..."
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            className="min-h-[44px] w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 text-sm text-zinc-100"
+                          />
+                        </div>
                       )}
                     </div>
-                    <div>
-                      <h3 className="text-sm font-semibold text-zinc-100">{trigger.name}</h3>
-                      <p className="text-xs text-zinc-400">{trigger.description}</p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onTestTrigger(trigger)}
-                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700"
-                  >
-                    <Play className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-                    Testar
-                  </button>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label htmlFor={nameId} className="block text-xs font-medium text-zinc-400">
-                      Nome
-                    </label>
-                    <input
-                      id={nameId}
-                      type="text"
-                      value={trigger.name}
-                      onChange={(e) => onUpdateTrigger(trigger.id, { name: e.target.value })}
-                      className="min-h-[44px] w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 text-sm text-zinc-100"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label htmlFor={actionId} className="block text-xs font-medium text-zinc-400">
-                      O que fazer ao apertar
-                    </label>
-                    <select
-                      id={actionId}
-                      value={trigger.actionType}
-                      onChange={(e) =>
-                        onUpdateTrigger(trigger.id, {
-                          actionType: e.target.value as TriggerActionType,
-                        })
-                      }
-                      className="min-h-[44px] w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 text-sm text-zinc-100"
-                    >
-                      <option value="sound">Tocar Alarme no iPhone</option>
-                      <option value="webhook">Executar Atalho / Link</option>
-                      <option value="both">Alarme + Atalho / Link</option>
-                      <option value="log">Desativado / Apenas Contar</option>
-                    </select>
-                  </div>
-                </div>
-
-                {isWebhook && (
-                  <div className="space-y-1">
-                    <label htmlFor={urlId} className="block text-xs font-medium text-zinc-400">
-                      Link do Atalho / Automação
-                    </label>
-                    <input
-                      id={urlId}
-                      type="url"
-                      value={trigger.webhookUrl}
-                      onChange={(e) =>
-                        onUpdateTrigger(trigger.id, { webhookUrl: e.target.value })
-                      }
-                      placeholder="https://..."
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      className="min-h-[44px] w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 text-sm text-zinc-100 placeholder:text-zinc-600"
-                    />
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between text-xs text-zinc-500">
-                  <span className="inline-flex items-center gap-1.5">
-                    {isSound ? (
-                      <>
-                        <Volume2 className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                        Alerta sonoro ativo
-                      </>
-                    ) : (
-                      'Pronto para disparar'
-                    )}
-                  </span>
-                  <span>{trigger.triggerCount} acionamentos</span>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
