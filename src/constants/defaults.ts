@@ -34,19 +34,19 @@ export const DEFAULT_QUICK_COMMANDS: QuickCommandsConfig = {
   watchfaces: [
     {
       id: 'wf-1',
-      name: 'Mostrador 1',
+      name: 'Preto Minimal',
       style: 'digital',
       hex: '',
-      binUrl: './watchfaces/dial-1.bin',
-      sizeLabel: '135 KB',
+      binUrl: './watchfaces/minimal-white.bin',
+      sizeLabel: '28 KB',
     },
     {
       id: 'wf-2',
       name: 'Mostrador 2',
       style: 'sport',
       hex: '',
-      binUrl: './watchfaces/dial-2.bin',
-      sizeLabel: '445 KB',
+      binUrl: './watchfaces/dial-1.bin',
+      sizeLabel: '135 KB',
     },
     {
       id: 'wf-3',

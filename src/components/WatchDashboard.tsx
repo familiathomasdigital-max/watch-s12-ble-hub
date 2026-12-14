@@ -64,8 +64,8 @@ function WatchfaceDial({ style }: { style: WatchfaceOption['style'] }) {
     case 'digital':
       return (
         <div className="flex flex-col items-center justify-center">
-          <span className="font-mono text-lg font-bold tracking-tight text-cyan-300">21:41</span>
-          <span className="text-[10px] uppercase tracking-widest text-zinc-400">DOM 13</span>
+          <span className="font-mono text-lg font-bold tracking-tight text-white">21:41</span>
+          <span className="text-[10px] font-medium uppercase tracking-widest text-zinc-200">DOM 13</span>
         </div>
       );
     case 'sport':

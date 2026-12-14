@@ -57,5 +57,5 @@ export const STORAGE_KEYS = {
   TRIGGERS: 'watch_s12_triggers_v1',
   TX_FAVORITES: 'watch_s12_tx_favorites_v1',
   AUTO_RECONNECT: 'watch_s12_auto_reconnect_v1',
-  QUICK_COMMANDS: 'watch_s12_quick_commands_v2',
+  QUICK_COMMANDS: 'watch_s12_quick_commands_v3',
 } as const;
