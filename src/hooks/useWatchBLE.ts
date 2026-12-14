@@ -589,18 +589,30 @@ export function useWatchBLE({
   );
 
   const sendRawBytesSilent = useCallback(
-    async (bytes: Uint8Array<ArrayBuffer>): Promise<boolean> => {
+    async (
+      bytes: Uint8Array<ArrayBuffer>,
+      withResponse = false,
+    ): Promise<boolean> => {
       if (isNativeApp) {
         const deviceId = nativeDeviceIdRef.current;
         if (!deviceId || !nativeConnectedRef.current) return false;
         const dataView = new DataView(bytes.buffer);
         try {
-          await BleClient.writeWithoutResponse(
-            deviceId,
-            GATT_SERVICES.PRIMARY,
-            GATT_CHARACTERISTICS.TX,
-            dataView,
-          );
+          if (withResponse) {
+            await BleClient.write(
+              deviceId,
+              GATT_SERVICES.PRIMARY,
+              GATT_CHARACTERISTICS.TX,
+              dataView,
+            );
+          } else {
+            await BleClient.writeWithoutResponse(
+              deviceId,
+              GATT_SERVICES.PRIMARY,
+              GATT_CHARACTERISTICS.TX,
+              dataView,
+            );
+          }
           return true;
         } catch {
           return false;
@@ -610,7 +622,9 @@ export function useWatchBLE({
       const txChar = txCharRef.current;
       if (!txChar || !webDeviceRef.current?.gatt?.connected) return false;
       try {
-        if (typeof txChar.writeValueWithoutResponse === 'function') {
+        if (withResponse && typeof txChar.writeValueWithResponse === 'function') {
+          await txChar.writeValueWithResponse(bytes);
+        } else if (typeof txChar.writeValueWithoutResponse === 'function') {
           await txChar.writeValueWithoutResponse(bytes);
         } else {
           await txChar.writeValue(bytes);
@@ -683,7 +697,9 @@ export function useWatchBLE({
         if (i === chunkFrames.length - 1) {
           donePromise = waitForNotificationPrefix('BCCA03', 3000);
         }
-        const ok = await sendRawBytesSilent(chunkFrames[i]);
+        // Use writeWithResponse every 16 chunks to flush the iOS/Bluefy BLE queue
+        const syncBarrier = i % 16 === 15;
+        const ok = await sendRawBytesSilent(chunkFrames[i], syncBarrier);
         if (!ok) {
           ackWaiterRef.current = null;
           appendLog(
@@ -698,7 +714,7 @@ export function useWatchBLE({
         if (i % 10 === 0 || i === chunkFrames.length - 1) {
           onProgress?.(Math.round(((i + 1) / chunkFrames.length) * 100));
         }
-        await sleep(15);
+        await sleep(20);
       }
 
       if (donePromise) await donePromise;

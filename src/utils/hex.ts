@@ -97,7 +97,8 @@ export function buildWatchfaceUploadFrames(binary: Uint8Array): {
   chunkFrames: Uint8Array<ArrayBuffer>[];
   commitFrame: Uint8Array<ArrayBuffer>;
 } {
-  const CHUNK_SIZE = 230;
+  // 160 bytes data + 7 bytes framing = 167 bytes (fits safely inside iOS/Bluefy 185B MTU)
+  const CHUNK_SIZE = 160;
   const totalSize = binary.byteLength;
   const totalChunks = Math.ceil(totalSize / CHUNK_SIZE);
 
