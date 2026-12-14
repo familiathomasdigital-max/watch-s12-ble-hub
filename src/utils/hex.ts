@@ -97,7 +97,7 @@ export function buildSyncTimePacket(date = new Date()): string {
  */
 export function buildWatchfaceUploadFrames(
   binary: Uint8Array,
-  chunkSize = 230,
+  chunkSize = 160,
 ): {
   startFrame: Uint8Array<ArrayBuffer>;
   chunkFrames: Uint8Array<ArrayBuffer>[];

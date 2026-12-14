@@ -772,7 +772,7 @@ export function useWatchBLE({
         appendLog(
           'TX',
           'FF02',
-          `Iniciando envio de mostrador (${binary.byteLength} bytes, ${chunkFrames.length} pacotes de 230B)...`,
+          `Iniciando envio de mostrador (${binary.byteLength} bytes, ${chunkFrames.length} pacotes de 160B)...`,
         );
 
         const readyPromise = waitForNotificationPrefix('BCC803', 6000);
@@ -793,7 +793,7 @@ export function useWatchBLE({
           appendLog('SYS', 'FF03', msg, undefined, true);
           return false;
         }
-        appendLog('SYS', 'FF03', 'Relógio pronto! Enviando blocos BCC9 (230B)...', readyAck);
+        appendLog('SYS', 'FF03', 'Relógio pronto! Enviando blocos BCC9 (160B)...', readyAck);
 
         let donePromise: Promise<string | null> | null = null;
         let retries = 0;
@@ -840,7 +840,7 @@ export function useWatchBLE({
           if (i % 10 === 0 || i === chunkFrames.length - 1) {
             setUploadProgress(Math.round(((i + 1) / chunkFrames.length) * 100));
           }
-          await sleep(22);
+          await sleep(25);
         }
 
         if (donePromise) {
