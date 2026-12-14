@@ -6,6 +6,8 @@ export interface WebhookResult {
   durationMs: number;
 }
 
+const WEBHOOK_TIMEOUT_MS = 10_000;
+
 /**
  * Dispatches an HTTP webhook (GET or POST) for iOS Apple Shortcuts, n8n, Make, or local APIs.
  * Falls back to `no-cors` if a strict CORS endpoint blocks preflight/response reading,
@@ -32,7 +34,17 @@ export async function triggerWebhook(
     return { ok: false, statusText: 'Use http:// ou https://', durationMs: 0 };
   }
 
+  if (parsedUrl.username || parsedUrl.password) {
+    return {
+      ok: false,
+      statusText: 'Credenciais embutidas na URL não são permitidas',
+      durationMs: 0,
+    };
+  }
+
   const startedAt = performance.now();
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);
 
   try {
     const init: RequestInit =
@@ -41,8 +53,9 @@ export async function triggerWebhook(
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
+            signal: controller.signal,
           }
-        : { method: 'GET' };
+        : { method: 'GET', signal: controller.signal };
 
     const response = await fetch(parsedUrl.toString(), init);
     const durationMs = Math.round(performance.now() - startedAt);
@@ -60,12 +73,23 @@ export async function triggerWebhook(
       statusText: `HTTP ${response.status} OK`,
       durationMs,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      const durationMs = Math.round(performance.now() - startedAt);
+      return { ok: false, statusText: 'Timeout (10s)', durationMs };
+    }
+
     // Retry with no-cors for endpoints that don't send Access-Control-Allow-Origin
+    const noCorsController = new AbortController();
+    const noCorsTimeout = window.setTimeout(
+      () => noCorsController.abort(),
+      WEBHOOK_TIMEOUT_MS,
+    );
     try {
       await fetch(parsedUrl.toString(), {
         method,
         mode: 'no-cors',
+        signal: noCorsController.signal,
         ...(method === 'POST'
           ? {
               headers: { 'Content-Type': 'text/plain' },
@@ -76,16 +100,21 @@ export async function triggerWebhook(
       const durationMs = Math.round(performance.now() - startedAt);
       return {
         ok: true,
-        statusText: 'Enviado (no-cors)',
+        statusText: 'Enviado (resposta opaca / no-cors)',
         durationMs,
       };
-    } catch (err) {
+    } catch (fallbackErr) {
       const durationMs = Math.round(performance.now() - startedAt);
       return {
         ok: false,
-        statusText: err instanceof Error ? err.message : 'Falha de rede',
+        statusText:
+          fallbackErr instanceof Error ? fallbackErr.message : 'Falha de rede',
         durationMs,
       };
+    } finally {
+      window.clearTimeout(noCorsTimeout);
     }
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }

@@ -3,6 +3,9 @@ name: Build Unsigned iOS IPA (Capacitor)
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-ios:
     runs-on: macos-latest

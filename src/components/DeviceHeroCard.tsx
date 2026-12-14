@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Bluetooth,
   BluetoothOff,
@@ -34,6 +35,19 @@ export function DeviceHeroCard({
   onDisconnect,
   onStopAlert,
 }: DeviceHeroCardProps) {
+  const [nowLabel, setNowLabel] = useState(() =>
+    new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+  );
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowLabel(
+        new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+      );
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const isConnected = status === 'connected';
   const isBusy = status === 'connecting' || status === 'reconnecting';
 
@@ -59,14 +73,11 @@ export function DeviceHeroCard({
             }`}
           >
             <span className="font-mono text-sm font-bold tracking-tight text-zinc-100">
-              {new Date().toLocaleTimeString('pt-BR', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+              {nowLabel}
             </span>
             <span
               className={`mt-1 inline-flex items-center gap-1 text-[9px] font-medium ${
-                isConnected ? 'text-emerald-400' : 'text-zinc-500'
+                isConnected ? 'text-emerald-400' : 'text-zinc-400'
               }`}
             >
               <span
@@ -116,7 +127,7 @@ export function DeviceHeroCard({
               <button
                 type="button"
                 onClick={onDisconnect}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700"
               >
                 <BluetoothOff className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
                 Desconectar
@@ -127,7 +138,7 @@ export function DeviceHeroCard({
                   type="button"
                   disabled={!isSupported || isBusy}
                   onClick={() => onConnect(false)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-cyan-500 px-4 text-xs font-semibold text-zinc-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-cyan-500 px-4 text-xs font-semibold text-zinc-950 transition hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isBusy ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -140,7 +151,7 @@ export function DeviceHeroCard({
                   type="button"
                   disabled={!isSupported || isBusy}
                   onClick={() => onConnect(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800/80 px-3 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800/80 px-3 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
                 >
                   Outros
                 </button>
@@ -160,7 +171,7 @@ export function DeviceHeroCard({
           {isConnected ? 'Conexão estável' : 'Sem conexão ativa'}
         </span>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 select-none">
+        <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 select-none">
           <input
             type="checkbox"
             checked={autoReconnect}
@@ -180,7 +191,7 @@ export function DeviceHeroCard({
           <button
             type="button"
             onClick={onStopAlert}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-rose-600 px-3 font-semibold text-white hover:bg-rose-500"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-rose-600 px-3 font-semibold text-white hover:bg-rose-500"
           >
             <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
             Parar

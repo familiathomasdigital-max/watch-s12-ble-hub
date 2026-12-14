@@ -35,13 +35,12 @@ export interface UseWatchBLEReturn {
   logs: BleLogEntry[];
   isSniffing: boolean;
   lastSniffedHex: string | null;
+  uploadProgress: number | null;
+  uploadingName: string | null;
   connect: (acceptAllFallback?: boolean) => Promise<void>;
   disconnect: () => void;
   sendHexCommand: (hex: string) => Promise<boolean>;
-  uploadWatchface: (
-    binary: Uint8Array,
-    onProgress?: (pct: number) => void,
-  ) => Promise<boolean>;
+  uploadWatchface: (binary: Uint8Array, label?: string) => Promise<boolean>;
   startSniffing: () => void;
   cancelSniffing: () => void;
   clearSniffedHex: () => void;
@@ -71,6 +70,8 @@ export function useWatchBLE({
   const [logs, setLogs] = useState<BleLogEntry[]>([]);
   const [isSniffing, setIsSniffing] = useState(false);
   const [lastSniffedHex, setLastSniffedHex] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadingName, setUploadingName] = useState<string | null>(null);
 
   // Web Bluetooth refs
   const webDeviceRef = useRef<BluetoothDevice | null>(null);
@@ -78,6 +79,9 @@ export function useWatchBLE({
   const rxCharRef = useRef<BluetoothRemoteGATTCharacteristic | null>(null);
   const otaRxCharRef = useRef<BluetoothRemoteGATTCharacteristic | null>(null);
   const telemetryCharRef = useRef<BluetoothRemoteGATTCharacteristic | null>(null);
+  const charListenersRef = useRef<
+    Map<BluetoothRemoteGATTCharacteristic, EventListener>
+  >(new Map());
 
   // Capacitor Native BLE refs
   const nativeDeviceIdRef = useRef<string | null>(null);
@@ -86,8 +90,10 @@ export function useWatchBLE({
   // Handshake waiter for dial upload (BCC803 / BCCA03)
   const ackWaiterRef = useRef<{
     prefix: string;
-    resolve: (hex: string) => void;
+    timer: number;
+    resolve: (hex: string | null) => void;
   } | null>(null);
+  const isUploadingRef = useRef(false);
 
   const manualDisconnectRef = useRef(false);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -101,6 +107,15 @@ export function useWatchBLE({
 
   const onPacketReceivedRef = useRef(onPacketReceived);
   onPacketReceivedRef.current = onPacketReceived;
+
+  const cancelPendingAckWaiter = useCallback(() => {
+    if (ackWaiterRef.current) {
+      window.clearTimeout(ackWaiterRef.current.timer);
+      const { resolve } = ackWaiterRef.current;
+      ackWaiterRef.current = null;
+      resolve(null);
+    }
+  }, []);
 
   const appendLog = useCallback(
     (
@@ -126,6 +141,17 @@ export function useWatchBLE({
 
   const clearLogs = useCallback(() => setLogs([]), []);
 
+  const cleanupWebCharacteristics = useCallback(() => {
+    for (const [char, listener] of charListenersRef.current.entries()) {
+      char.removeEventListener('characteristicvaluechanged', listener);
+    }
+    charListenersRef.current.clear();
+    txCharRef.current = null;
+    rxCharRef.current = null;
+    otaRxCharRef.current = null;
+    telemetryCharRef.current = null;
+  }, []);
+
   const processIncomingDataView = useCallback(
     (channel: 'FF03' | 'AE02' | 'TELEMETRY', value: DataView) => {
       const hex = dataViewToHex(value);
@@ -138,10 +164,26 @@ export function useWatchBLE({
         return;
       }
 
-      if (ackWaiterRef.current && hex.startsWith(ackWaiterRef.current.prefix)) {
-        const waiter = ackWaiterRef.current;
-        ackWaiterRef.current = null;
-        waiter.resolve(hex);
+      // Handle watchface upload handshake & flash-erase progress quietly
+      if (channel === 'FF03' && isUploadingRef.current) {
+        if (
+          ackWaiterRef.current &&
+          hex.startsWith(ackWaiterRef.current.prefix)
+        ) {
+          const waiter = ackWaiterRef.current;
+          window.clearTimeout(waiter.timer);
+          ackWaiterRef.current = null;
+          waiter.resolve(hex);
+          return;
+        }
+        if (
+          hex.startsWith('BC7203') ||
+          hex.startsWith('BCD103') ||
+          hex.startsWith('BCC803') ||
+          hex.startsWith('BCCA03')
+        ) {
+          return;
+        }
       }
 
       appendLog('RX', channel, `Pacote recebido (${hex.length / 2} bytes)`, hex);
@@ -158,19 +200,32 @@ export function useWatchBLE({
     [appendLog],
   );
 
-  const handleCharacteristicValueChanged = useCallback(
-    (channel: 'FF03' | 'AE02' | 'TELEMETRY') => (event: Event) => {
-      const target = event.target as BluetoothRemoteGATTCharacteristic | null;
-      if (!target?.value) return;
-      processIncomingDataView(channel, target.value);
+  const attachWebCharListener = useCallback(
+    (
+      char: BluetoothRemoteGATTCharacteristic,
+      channel: 'FF03' | 'AE02' | 'TELEMETRY',
+    ) => {
+      const prev = charListenersRef.current.get(char);
+      if (prev) {
+        char.removeEventListener('characteristicvaluechanged', prev);
+      }
+      const listener: EventListener = (event: Event) => {
+        const target = event.target as BluetoothRemoteGATTCharacteristic | null;
+        if (!target?.value) return;
+        processIncomingDataView(channel, target.value);
+      };
+      charListenersRef.current.set(char, listener);
+      char.addEventListener('characteristicvaluechanged', listener);
     },
     [processIncomingDataView],
   );
 
   const setupNativeConnection = useCallback(
     async (deviceId: string, name?: string) => {
-      await BleClient.connect(deviceId, () => {
+      const handleNativeDisconnect = () => {
         nativeConnectedRef.current = false;
+        cancelPendingAckWaiter();
+
         if (manualDisconnectRef.current) {
           setStatus('disconnected');
           appendLog('SYS', 'BLE', 'Desconectado manualmente.');
@@ -193,27 +248,33 @@ export function useWatchBLE({
         appendLog(
           'SYS',
           'BLE',
-          `Sinal perdido. Reconectando em ${(delayMs / 1000).toFixed(1)}s...`,
+          `Sinal perdido. Reconectando em ${(delayMs / 1000).toFixed(1)}s (tentativa ${reconnectAttemptRef.current}/${MAX_RECONNECT_ATTEMPTS})...`,
         );
         reconnectTimerRef.current = window.setTimeout(() => {
           void setupNativeConnection(deviceId, name).catch((err) => {
             const msg = err instanceof Error ? err.message : 'Erro ao reconectar';
             appendLog('SYS', 'BLE', `Falha na reconexão: ${msg}`, undefined, true);
-            setStatus('disconnected');
+            handleNativeDisconnect();
           });
         }, delayMs);
-      });
+      };
 
-      nativeConnectedRef.current = true;
+      await BleClient.connect(deviceId, handleNativeDisconnect);
       appendLog('SYS', 'COREBT', `Conectado nativamente a ${name || deviceId}`);
 
-      await BleClient.startNotifications(
-        deviceId,
-        GATT_SERVICES.PRIMARY,
-        GATT_CHARACTERISTICS.RX,
-        (value) => processIncomingDataView('FF03', value),
-      );
-      appendLog('SYS', 'FF03', 'Notificações ativadas (CoreBluetooth)');
+      try {
+        await BleClient.startNotifications(
+          deviceId,
+          GATT_SERVICES.PRIMARY,
+          GATT_CHARACTERISTICS.RX,
+          (value) => processIncomingDataView('FF03', value),
+        );
+        nativeConnectedRef.current = true;
+        appendLog('SYS', 'FF03', 'Notificações ativadas (CoreBluetooth)');
+      } catch (err) {
+        nativeConnectedRef.current = false;
+        throw err;
+      }
 
       try {
         await BleClient.startNotifications(
@@ -242,7 +303,7 @@ export function useWatchBLE({
       setStatus('connected');
       setLastError(null);
     },
-    [appendLog, processIncomingDataView],
+    [appendLog, cancelPendingAckWaiter, processIncomingDataView],
   );
 
   const setupWebGattConnection = useCallback(
@@ -251,6 +312,7 @@ export function useWatchBLE({
         throw new Error('Dispositivo não expõe servidor GATT.');
       }
 
+      cleanupWebCharacteristics();
       const server = await device.gatt.connect();
       appendLog('SYS', 'GATT', `Conectado a ${device.name || 'Dispositivo BLE'}`);
 
@@ -261,10 +323,7 @@ export function useWatchBLE({
       txCharRef.current = txChar;
       rxCharRef.current = rxChar;
 
-      rxChar.addEventListener(
-        'characteristicvaluechanged',
-        handleCharacteristicValueChanged('FF03'),
-      );
+      attachWebCharListener(rxChar, 'FF03');
       await rxChar.startNotifications();
       appendLog('SYS', 'FF03', 'Notificações ativadas (Notify 0x2902)');
 
@@ -272,10 +331,7 @@ export function useWatchBLE({
         const otaService = await server.getPrimaryService(GATT_SERVICES.OTA);
         const otaRxChar = await otaService.getCharacteristic(GATT_CHARACTERISTICS.OTA_RX);
         otaRxCharRef.current = otaRxChar;
-        otaRxChar.addEventListener(
-          'characteristicvaluechanged',
-          handleCharacteristicValueChanged('AE02'),
-        );
+        attachWebCharListener(otaRxChar, 'AE02');
         await otaRxChar.startNotifications();
         appendLog('SYS', 'AE02', 'Escuta secundária AE02 ativada');
       } catch {
@@ -288,10 +344,7 @@ export function useWatchBLE({
           GATT_CHARACTERISTICS.TELEMETRY_RX,
         );
         telemetryCharRef.current = telemetryChar;
-        telemetryChar.addEventListener(
-          'characteristicvaluechanged',
-          handleCharacteristicValueChanged('TELEMETRY'),
-        );
+        attachWebCharListener(telemetryChar, 'TELEMETRY');
         await telemetryChar.startNotifications();
         appendLog('SYS', 'TELEM', 'Telemetria estendida ativada');
       } catch {
@@ -302,14 +355,12 @@ export function useWatchBLE({
       setStatus('connected');
       setLastError(null);
     },
-    [appendLog, handleCharacteristicValueChanged],
+    [appendLog, attachWebCharListener, cleanupWebCharacteristics],
   );
 
   const handleWebDisconnected = useCallback(() => {
-    txCharRef.current = null;
-    rxCharRef.current = null;
-    otaRxCharRef.current = null;
-    telemetryCharRef.current = null;
+    cleanupWebCharacteristics();
+    cancelPendingAckWaiter();
 
     if (manualDisconnectRef.current) {
       setStatus('disconnected');
@@ -349,7 +400,12 @@ export function useWatchBLE({
         handleWebDisconnected();
       }
     }, delayMs);
-  }, [appendLog, setupWebGattConnection]);
+  }, [
+    appendLog,
+    cancelPendingAckWaiter,
+    cleanupWebCharacteristics,
+    setupWebGattConnection,
+  ]);
 
   const connect = useCallback(
     async (acceptAllFallback = false) => {
@@ -407,12 +463,13 @@ export function useWatchBLE({
 
         const device = await navigator.bluetooth.requestDevice(requestOptions);
 
-        if (webDeviceRef.current && webDeviceRef.current !== device) {
+        if (webDeviceRef.current) {
           webDeviceRef.current.removeEventListener(
             'gattserverdisconnected',
             handleWebDisconnected,
           );
         }
+        device.removeEventListener('gattserverdisconnected', handleWebDisconnected);
 
         webDeviceRef.current = device;
         setDeviceName(device.name || 'Relógio S12');
@@ -444,6 +501,7 @@ export function useWatchBLE({
 
   const disconnect = useCallback(() => {
     manualDisconnectRef.current = true;
+    cancelPendingAckWaiter();
     if (reconnectTimerRef.current !== null) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -461,10 +519,10 @@ export function useWatchBLE({
     if (device?.gatt?.connected) {
       device.gatt.disconnect();
     } else {
+      cleanupWebCharacteristics();
       setStatus('disconnected');
     }
-    txCharRef.current = null;
-  }, [isNativeApp]);
+  }, [cancelPendingAckWaiter, cleanupWebCharacteristics, isNativeApp]);
 
   const sendHexCommand = useCallback(
     async (hexInput: string): Promise<boolean> => {
@@ -490,7 +548,11 @@ export function useWatchBLE({
           appendLog('TX', 'FF02', msg, undefined, true);
           return false;
         }
-        const dataView = new DataView(bytes.buffer);
+        const dataView = new DataView(
+          bytes.buffer,
+          bytes.byteOffset,
+          bytes.byteLength,
+        );
         try {
           await BleClient.writeWithoutResponse(
             deviceId,
@@ -591,47 +653,49 @@ export function useWatchBLE({
   const sendRawBytesSilent = useCallback(
     async (
       bytes: Uint8Array<ArrayBuffer>,
-      withResponse = false,
-    ): Promise<boolean> => {
+    ): Promise<{ ok: boolean; error?: string }> => {
       if (isNativeApp) {
         const deviceId = nativeDeviceIdRef.current;
-        if (!deviceId || !nativeConnectedRef.current) return false;
-        const dataView = new DataView(bytes.buffer);
+        if (!deviceId || !nativeConnectedRef.current) {
+          return { ok: false, error: 'Dispositivo desconectado' };
+        }
+        const dataView = new DataView(
+          bytes.buffer,
+          bytes.byteOffset,
+          bytes.byteLength,
+        );
         try {
-          if (withResponse) {
-            await BleClient.write(
-              deviceId,
-              GATT_SERVICES.PRIMARY,
-              GATT_CHARACTERISTICS.TX,
-              dataView,
-            );
-          } else {
-            await BleClient.writeWithoutResponse(
-              deviceId,
-              GATT_SERVICES.PRIMARY,
-              GATT_CHARACTERISTICS.TX,
-              dataView,
-            );
-          }
-          return true;
-        } catch {
-          return false;
+          await BleClient.writeWithoutResponse(
+            deviceId,
+            GATT_SERVICES.PRIMARY,
+            GATT_CHARACTERISTICS.TX,
+            dataView,
+          );
+          return { ok: true };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Erro CoreBluetooth',
+          };
         }
       }
 
       const txChar = txCharRef.current;
-      if (!txChar || !webDeviceRef.current?.gatt?.connected) return false;
+      if (!txChar || !webDeviceRef.current?.gatt?.connected) {
+        return { ok: false, error: 'Dispositivo desconectado' };
+      }
       try {
-        if (withResponse && typeof txChar.writeValueWithResponse === 'function') {
-          await txChar.writeValueWithResponse(bytes);
-        } else if (typeof txChar.writeValueWithoutResponse === 'function') {
+        if (typeof txChar.writeValueWithoutResponse === 'function') {
           await txChar.writeValueWithoutResponse(bytes);
         } else {
           await txChar.writeValue(bytes);
         }
-        return true;
-      } catch {
-        return false;
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Erro Web Bluetooth',
+        };
       }
     },
     [isNativeApp],
@@ -639,6 +703,7 @@ export function useWatchBLE({
 
   const waitForNotificationPrefix = useCallback(
     (prefix: string, timeoutMs: number): Promise<string | null> => {
+      cancelPendingAckWaiter();
       return new Promise((resolve) => {
         const timer = window.setTimeout(() => {
           if (ackWaiterRef.current?.prefix === prefix) {
@@ -649,84 +714,126 @@ export function useWatchBLE({
 
         ackWaiterRef.current = {
           prefix,
-          resolve: (hex) => {
-            window.clearTimeout(timer);
-            resolve(hex);
-          },
+          timer,
+          resolve,
         };
       });
     },
-    [],
+    [cancelPendingAckWaiter],
   );
 
   const uploadWatchface = useCallback(
-    async (
-      binary: Uint8Array,
-      onProgress?: (pct: number) => void,
-    ): Promise<boolean> => {
-      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      const { startFrame, chunkFrames, commitFrame } =
-        buildWatchfaceUploadFrames(binary);
-
-      appendLog(
-        'TX',
-        'FF02',
-        `Iniciando envio de mostrador (${binary.byteLength} bytes, ${chunkFrames.length} pacotes)...`,
-      );
-
-      // Register waiter for BCC803 BEFORE sending BCC802
-      const readyPromise = waitForNotificationPrefix('BCC803', 6000);
-
-      if (!(await sendRawBytesSilent(startFrame))) {
-        ackWaiterRef.current = null;
-        appendLog('TX', 'FF02', 'Falha ao iniciar envio de mostrador.', undefined, true);
+    async (binary: Uint8Array, label = 'Mostrador'): Promise<boolean> => {
+      if (isUploadingRef.current) {
+        setLastError('Já existe um envio de mostrador em andamento.');
         return false;
       }
 
-      appendLog('SYS', 'FF03', 'Aguardando relógio preparar memória (BCC803)...');
-      const readyAck = await readyPromise;
-      if (readyAck) {
-        appendLog('SYS', 'FF03', 'Relógio pronto! Enviando blocos BCC9...', readyAck);
-      } else {
-        appendLog('SYS', 'FF03', 'Timeout BCC803 — continuando envio...', undefined, true);
+      const connected = isNativeApp
+        ? Boolean(nativeDeviceIdRef.current && nativeConnectedRef.current)
+        : Boolean(txCharRef.current && webDeviceRef.current?.gatt?.connected);
+
+      if (!connected) {
+        setLastError('Conecte o relógio antes de enviar um mostrador.');
+        return false;
       }
 
-      let donePromise: Promise<string | null> | null = null;
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      let frames: ReturnType<typeof buildWatchfaceUploadFrames>;
+      try {
+        frames = buildWatchfaceUploadFrames(binary);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Arquivo inválido';
+        setLastError(msg);
+        appendLog('TX', 'FF02', msg, undefined, true);
+        return false;
+      }
 
-      for (let i = 0; i < chunkFrames.length; i++) {
-        if (i === chunkFrames.length - 1) {
-          donePromise = waitForNotificationPrefix('BCCA03', 3000);
-        }
-        // Always use writeWithoutResponse (TX_WCMD 0x52), matching MActivePro
-        const ok = await sendRawBytesSilent(chunkFrames[i], false);
-        if (!ok) {
-          ackWaiterRef.current = null;
-          appendLog(
-            'TX',
-            'FF02',
-            `Falha no pacote ${i + 1}/${chunkFrames.length} do mostrador.`,
-            undefined,
-            true,
-          );
+      const { startFrame, chunkFrames, commitFrame } = frames;
+      isUploadingRef.current = true;
+      setUploadingName(label);
+      setUploadProgress(0);
+      setLastError(null);
+
+      try {
+        appendLog(
+          'TX',
+          'FF02',
+          `Iniciando envio de mostrador (${binary.byteLength} bytes, ${chunkFrames.length} pacotes)...`,
+        );
+
+        const readyPromise = waitForNotificationPrefix('BCC803', 6000);
+        const startRes = await sendRawBytesSilent(startFrame);
+        if (!startRes.ok) {
+          cancelPendingAckWaiter();
+          const msg = `Falha ao iniciar mostrador: ${startRes.error ?? 'erro BLE'}`;
+          setLastError(msg);
+          appendLog('TX', 'FF02', msg, undefined, true);
           return false;
         }
-        if (i % 10 === 0 || i === chunkFrames.length - 1) {
-          onProgress?.(Math.round(((i + 1) / chunkFrames.length) * 100));
-        }
-        await sleep(18);
-      }
 
-      if (donePromise) await donePromise;
-      await sleep(100);
-      const committed = await sendRawBytesSilent(commitFrame);
-      if (committed) {
-        appendLog('TX', 'FF02', 'Mostrador enviado e aplicado com sucesso!');
-      } else {
-        appendLog('TX', 'FF02', 'Falha ao confirmar mostrador (BCCA).', undefined, true);
+        appendLog('SYS', 'FF03', 'Aguardando relógio preparar memória (BCC803)...');
+        const readyAck = await readyPromise;
+        if (!readyAck) {
+          const msg = 'Relógio não respondeu BCC803 a tempo. Tente novamente mais perto.';
+          setLastError(msg);
+          appendLog('SYS', 'FF03', msg, undefined, true);
+          return false;
+        }
+        appendLog('SYS', 'FF03', 'Relógio pronto! Enviando blocos BCC9...', readyAck);
+
+        let donePromise: Promise<string | null> | null = null;
+
+        for (let i = 0; i < chunkFrames.length; i++) {
+          if (i === chunkFrames.length - 1) {
+            donePromise = waitForNotificationPrefix('BCCA03', 3500);
+          }
+          const res = await sendRawBytesSilent(chunkFrames[i]);
+          if (!res.ok) {
+            cancelPendingAckWaiter();
+            const msg = `Falha no pacote ${i + 1}/${chunkFrames.length}: ${res.error ?? 'erro BLE'}`;
+            setLastError(msg);
+            appendLog('TX', 'FF02', msg, undefined, true);
+            return false;
+          }
+          if (i % 10 === 0 || i === chunkFrames.length - 1) {
+            setUploadProgress(Math.round(((i + 1) / chunkFrames.length) * 100));
+          }
+          await sleep(18);
+        }
+
+        if (donePromise) {
+          const doneAck = await donePromise;
+          if (doneAck) {
+            appendLog('SYS', 'FF03', 'Recepção confirmada pelo relógio (BCCA03).', doneAck);
+          }
+        }
+
+        await sleep(100);
+        const commitRes = await sendRawBytesSilent(commitFrame);
+        if (commitRes.ok) {
+          appendLog('TX', 'FF02', 'Mostrador enviado e aplicado com sucesso!');
+          return true;
+        }
+
+        const msg = `Falha ao confirmar mostrador (BCCA): ${commitRes.error ?? 'erro BLE'}`;
+        setLastError(msg);
+        appendLog('TX', 'FF02', msg, undefined, true);
+        return false;
+      } finally {
+        cancelPendingAckWaiter();
+        isUploadingRef.current = false;
+        setUploadProgress(null);
+        setUploadingName(null);
       }
-      return committed;
     },
-    [appendLog, sendRawBytesSilent, waitForNotificationPrefix],
+    [
+      appendLog,
+      cancelPendingAckWaiter,
+      isNativeApp,
+      sendRawBytesSilent,
+      waitForNotificationPrefix,
+    ],
   );
 
   const startSniffing = useCallback(() => {
@@ -744,6 +851,7 @@ export function useWatchBLE({
 
   useEffect(() => {
     return () => {
+      cancelPendingAckWaiter();
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
       }
@@ -751,15 +859,15 @@ export function useWatchBLE({
         void BleClient.disconnect(nativeDeviceIdRef.current);
         return;
       }
+      cleanupWebCharacteristics();
       const device = webDeviceRef.current;
-      if (device) {
-        device.removeEventListener('gattserverdisconnected', handleWebDisconnected);
-        if (device.gatt?.connected) {
-          device.gatt.disconnect();
-        }
+      if (device?.gatt?.connected) {
+        device.gatt.disconnect();
       }
     };
-  }, [handleWebDisconnected, isNativeApp]);
+    // Run only on unmount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return {
     isSupported,
@@ -772,6 +880,8 @@ export function useWatchBLE({
     logs,
     isSniffing,
     lastSniffedHex,
+    uploadProgress,
+    uploadingName,
     connect,
     disconnect,
     sendHexCommand,

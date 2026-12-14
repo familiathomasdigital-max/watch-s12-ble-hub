@@ -20,12 +20,12 @@ export function formatHexSpaced(hex: string): string {
 }
 
 /**
- * Strips whitespace, `0x` prefixes, and dashes, returning uppercase hex characters.
+ * Strips whitespace, `0x` prefixes, commas, and dashes, returning uppercase characters.
  */
 export function normalizeHexInput(input: string): string {
   return input
     .replace(/0x/gi, '')
-    .replace(/[^0-9a-fA-F]/g, '')
+    .replace(/[\s,-]+/g, '')
     .toUpperCase();
 }
 
@@ -37,6 +37,9 @@ export function hexStringToBytes(input: string): Uint8Array<ArrayBuffer> {
   const clean = normalizeHexInput(input);
   if (clean.length === 0) {
     throw new Error('Informe ao menos 1 byte hexadecimal (ex: BC010101).');
+  }
+  if (/[^0-9A-F]/.test(clean)) {
+    throw new Error('A string contém caracteres inválidos (use apenas 0-9 e A-F).');
   }
   if (clean.length % 2 !== 0) {
     throw new Error('A string hexadecimal deve ter quantidade par de caracteres.');
@@ -89,7 +92,7 @@ export function buildSyncTimePacket(date = new Date()): string {
 }
 
 /**
- * Builds the BCC8 start packet, BCC9 230-byte chunk packets, and BCCA commit packet
+ * Builds the BCC8 start packet, BCC9 160-byte chunk packets, and BCCA commit packet
  * for uploading a BCSDIAL watchface binary over FF02.
  */
 export function buildWatchfaceUploadFrames(binary: Uint8Array): {
@@ -97,6 +100,9 @@ export function buildWatchfaceUploadFrames(binary: Uint8Array): {
   chunkFrames: Uint8Array<ArrayBuffer>[];
   commitFrame: Uint8Array<ArrayBuffer>;
 } {
+  if (binary.byteLength === 0) {
+    throw new Error('O arquivo do mostrador está vazio.');
+  }
   // 160 bytes data + 7 bytes framing = 167 bytes (fits safely inside iOS/Bluefy 185B MTU)
   const CHUNK_SIZE = 160;
   const totalSize = binary.byteLength;

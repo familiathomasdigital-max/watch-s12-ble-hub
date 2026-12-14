@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Palette, Sparkles, Watch, Wrench } from 'lucide-react';
 import { BluefyBanner } from './components/BluefyBanner';
 import { ConnectionHeader } from './components/ConnectionHeader';
@@ -28,6 +28,7 @@ import {
   playConfirmBeep,
   playFindPhoneAlert,
   stopFindPhoneAlert,
+  unlockAudio,
 } from './utils/audio';
 import { triggerWebhook } from './utils/webhook';
 
@@ -47,11 +48,35 @@ export default function App() {
     STORAGE_KEYS.TX_FAVORITES,
     DEFAULT_TX_FAVORITES,
   );
-  const [quickCommands, setQuickCommands] = useLocalStorage<QuickCommandsConfig>(
+  const [quickCommandsRaw, setQuickCommands] = useLocalStorage<QuickCommandsConfig>(
     STORAGE_KEYS.QUICK_COMMANDS,
     DEFAULT_QUICK_COMMANDS,
   );
   const [isAlertRinging, setIsAlertRinging] = useState(false);
+
+  // Merge stored watchfaces with defaults so schema updates keep binUrl/sizeLabel
+  const quickCommands = useMemo<QuickCommandsConfig>(() => {
+    const storedMap = new Map(
+      (quickCommandsRaw?.watchfaces ?? []).map((wf) => [wf.id, wf]),
+    );
+    return {
+      findWatchHex: quickCommandsRaw?.findWatchHex ?? DEFAULT_QUICK_COMMANDS.findWatchHex,
+      syncTimeHex: quickCommandsRaw?.syncTimeHex ?? DEFAULT_QUICK_COMMANDS.syncTimeHex,
+      watchfaces: DEFAULT_QUICK_COMMANDS.watchfaces.map((def) => {
+        const saved = storedMap.get(def.id);
+        return saved ? { ...def, ...saved, binUrl: saved.binUrl ?? def.binUrl, sizeLabel: saved.sizeLabel ?? def.sizeLabel } : def;
+      }),
+    };
+  }, [quickCommandsRaw]);
+
+  useEffect(() => {
+    const handleFirstGesture = () => {
+      unlockAudio();
+      window.removeEventListener('pointerdown', handleFirstGesture);
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    return () => window.removeEventListener('pointerdown', handleFirstGesture);
+  }, []);
 
   const triggersRef = useRef(triggers);
   triggersRef.current = triggers;
@@ -218,7 +243,7 @@ export default function App() {
 
   return (
     <div className="min-h-dvh bg-zinc-950 text-zinc-100">
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 pt-4 pb-28">
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 pt-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
         {!ble.isSupported && <BluefyBanner />}
 
         {activeTab === 'advanced' ? (
@@ -262,6 +287,8 @@ export default function App() {
               quickCommands={quickCommands}
               isSniffing={ble.isSniffing}
               lastSniffedHex={ble.lastSniffedHex}
+              uploadProgress={ble.uploadProgress}
+              uploadingName={ble.uploadingName}
               onSendHex={ble.sendHexCommand}
               onUploadWatchface={ble.uploadWatchface}
               onUpdateQuickCommands={setQuickCommands}
@@ -311,7 +338,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar (MActivePro-style) */}
       <nav
         aria-label="Navegação principal"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-800/90 bg-zinc-950/95 backdrop-blur-md"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-800/90 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
       >
         <div className="mx-auto grid max-w-2xl grid-cols-4 px-2 py-1.5">
           {navItems.map((item) => {
@@ -326,11 +353,11 @@ export default function App() {
                 className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium transition ${
                   isActive
                     ? 'text-cyan-400'
-                    : 'text-zinc-500 hover:text-zinc-300'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 <Icon
-                  className={`h-5 w-5 ${isActive ? 'text-cyan-400' : 'text-zinc-500'}`}
+                  className={`h-5 w-5 ${isActive ? 'text-cyan-400' : 'text-zinc-400'}`}
                   aria-hidden="true"
                 />
                 <span>{item.label}</span>

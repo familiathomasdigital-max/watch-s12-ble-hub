@@ -36,11 +36,10 @@ interface WatchDashboardProps {
   quickCommands: QuickCommandsConfig;
   isSniffing: boolean;
   lastSniffedHex: string | null;
+  uploadProgress: number | null;
+  uploadingName: string | null;
   onSendHex: (hex: string) => Promise<boolean>;
-  onUploadWatchface: (
-    binary: Uint8Array,
-    onProgress?: (pct: number) => void,
-  ) => Promise<boolean>;
+  onUploadWatchface: (binary: Uint8Array, label?: string) => Promise<boolean>;
   onUpdateQuickCommands: (next: QuickCommandsConfig) => void;
   onTestTrigger: (trigger: WatchTrigger) => void;
   onUpdateTrigger: (id: string, patch: Partial<WatchTrigger>) => void;
@@ -119,6 +118,8 @@ export function WatchDashboard({
   quickCommands,
   isSniffing,
   lastSniffedHex,
+  uploadProgress,
+  uploadingName,
   onSendHex,
   onUploadWatchface,
   onUpdateQuickCommands,
@@ -133,8 +134,6 @@ export function WatchDashboard({
   const [selectedFaceId, setSelectedFaceId] = useState<string>('wf-1');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [expandedTriggerId, setExpandedTriggerId] = useState<string | null>(null);
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [uploadingName, setUploadingName] = useState<string | null>(null);
 
   const [calibrating, setCalibrating] = useState<CalibrationTarget | null>(null);
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -234,22 +233,16 @@ export function WatchDashboard({
 
     if (face.binUrl) {
       try {
-        setUploadingName(face.name);
-        setUploadProgress(0);
         const resp = await fetch(face.binUrl);
         if (!resp.ok) throw new Error('Arquivo do mostrador não encontrado.');
         const buf = new Uint8Array(await resp.arrayBuffer());
-        const ok = await onUploadWatchface(buf, (pct) => setUploadProgress(pct));
-        setUploadProgress(null);
-        setUploadingName(null);
+        const ok = await onUploadWatchface(buf, face.name);
         setFeedback(
           ok
             ? `Mostrador "${face.name}" aplicado no seu Watch S12!`
             : `Falha ao enviar "${face.name}". Tente novamente perto do relógio.`,
         );
       } catch (err) {
-        setUploadProgress(null);
-        setUploadingName(null);
         setFeedback(
           err instanceof Error ? err.message : 'Erro ao carregar mostrador.',
         );
@@ -268,26 +261,20 @@ export function WatchDashboard({
   const handleCustomBinFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || uploadProgress !== null) return;
     if (!isConnected) {
       setFeedback('Conecte o relógio primeiro para enviar um mostrador .bin.');
       return;
     }
     try {
-      setUploadingName(file.name);
-      setUploadProgress(0);
       const buf = new Uint8Array(await file.arrayBuffer());
-      const ok = await onUploadWatchface(buf, (pct) => setUploadProgress(pct));
-      setUploadProgress(null);
-      setUploadingName(null);
+      const ok = await onUploadWatchface(buf, file.name);
       setFeedback(
         ok
           ? `Mostrador "${file.name}" aplicado no seu Watch S12!`
           : `Falha ao enviar "${file.name}".`,
       );
     } catch {
-      setUploadProgress(null);
-      setUploadingName(null);
       setFeedback('Erro ao ler o arquivo .bin.');
     }
   };
@@ -312,8 +299,10 @@ export function WatchDashboard({
     setFeedback('Novo botão salvo com sucesso!');
   };
 
-  const cameraTrigger = triggers[0];
-  const findPhoneTrigger = triggers[1];
+  const cameraTrigger =
+    triggers.find((t) => t.id === 'trigger-a-0x64') ?? triggers[0];
+  const findPhoneTrigger =
+    triggers.find((t) => t.id === 'trigger-b-0x6a') ?? triggers[1];
 
   return (
     <div className="space-y-5">
@@ -589,8 +578,10 @@ export function WatchDashboard({
               <button
                 key={face.id}
                 type="button"
+                aria-pressed={selectedFaceId === face.id}
+                disabled={uploadProgress !== null}
                 onClick={() => void handleSelectWatchface(face)}
-                className={`flex flex-col items-center gap-3 rounded-3xl border p-4 text-center transition ${
+                className={`flex flex-col items-center gap-3 rounded-3xl border p-4 text-center transition disabled:cursor-not-allowed disabled:opacity-55 ${
                   selectedFaceId === face.id
                     ? 'border-cyan-400 bg-cyan-500/10 shadow-lg shadow-cyan-950/30'
                     : 'border-zinc-800 bg-zinc-900/75 hover:border-zinc-700'
@@ -611,12 +602,13 @@ export function WatchDashboard({
             ))}
           </div>
 
-          <label className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/50 px-4 py-3 text-xs font-semibold text-zinc-200 transition hover:border-cyan-500/50 hover:bg-zinc-900">
+          <label className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-zinc-700 bg-zinc-900/50 px-4 py-3 text-xs font-semibold text-zinc-200 transition hover:border-cyan-500/50 hover:bg-zinc-900 focus-within:outline-2 focus-within:outline-cyan-400 focus-within:outline-offset-2">
             <Upload className="h-4 w-4 text-cyan-400" aria-hidden="true" />
             <span>Enviar outro mostrador (.bin BCSDIAL)</span>
             <input
               type="file"
               accept=".bin"
+              disabled={uploadProgress !== null}
               onChange={(e) => void handleCustomBinFile(e)}
               className="sr-only"
             />
@@ -751,10 +743,11 @@ export function WatchDashboard({
                   <div className="flex items-center justify-between gap-3 p-4">
                     <button
                       type="button"
+                      aria-expanded={isExpanded}
                       onClick={() =>
                         setExpandedTriggerId(isExpanded ? null : trigger.id)
                       }
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
                     >
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-950 text-cyan-400">
                         {index === 0 ? (
