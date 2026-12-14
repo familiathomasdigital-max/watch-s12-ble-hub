@@ -134,6 +134,8 @@ export function WatchDashboard({
   const [selectedFaceId, setSelectedFaceId] = useState<string>('wf-1');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [expandedTriggerId, setExpandedTriggerId] = useState<string | null>(null);
+  const [raiseToWakeOn, setRaiseToWakeOn] = useState<boolean>(false);
+  const [raiseToWakeOpcode, setRaiseToWakeOpcode] = useState<'45' | '44' | '42'>('45');
 
   const [calibrating, setCalibrating] = useState<CalibrationTarget | null>(null);
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -276,6 +278,24 @@ export function WatchDashboard({
       );
     } catch {
       setFeedback('Erro ao ler o arquivo .bin.');
+    }
+  };
+
+  const handleToggleRaiseToWake = async (nextState: boolean, opcode = raiseToWakeOpcode) => {
+    if (!isConnected) {
+      setFeedback('Conecte o relógio primeiro para alterar "Girar o Pulso".');
+      return;
+    }
+    const val = nextState ? '01' : '00';
+    const packet = `BC${opcode}0201${val}${val}`;
+    const ok = await onSendHex(packet);
+    if (ok) {
+      setRaiseToWakeOn(nextState);
+      setFeedback(
+        nextState
+          ? `Girar o pulso ativado (perfil 0x${opcode}). Gire o pulso para testar!`
+          : `Girar o pulso desativado (perfil 0x${opcode}).`,
+      );
     }
   };
 
@@ -526,6 +546,63 @@ export function WatchDashboard({
             <h2 id="settings-list-heading" className="sr-only">
               Configurações rápidas
             </h2>
+
+            {/* Raise to Wake (Girar o Pulso para Acender a Tela) */}
+            <div className="space-y-2.5 border-b border-zinc-800/80 px-4 py-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Sparkles className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-medium text-zinc-100">
+                      Girar o pulso para acender
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Acende a tela ao levantar o braço
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={raiseToWakeOn}
+                  onClick={() => void handleToggleRaiseToWake(!raiseToWakeOn)}
+                  className={`relative inline-flex h-8 w-14 shrink-0 items-center rounded-full transition ${
+                    raiseToWakeOn ? 'bg-cyan-500' : 'bg-zinc-700'
+                  }`}
+                >
+                  <span className="sr-only">Alternar girar o pulso para acender</span>
+                  <span
+                    className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition ${
+                      raiseToWakeOn ? 'translate-x-7' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                <span>Perfil do firmware:</span>
+                {(['45', '44', '42'] as const).map((op) => (
+                  <button
+                    key={op}
+                    type="button"
+                    onClick={() => {
+                      setRaiseToWakeOpcode(op);
+                      if (isConnected) {
+                        void handleToggleRaiseToWake(true, op);
+                      }
+                    }}
+                    className={`min-h-[30px] rounded-lg border px-2 font-mono transition ${
+                      raiseToWakeOpcode === op
+                        ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-300'
+                        : 'border-zinc-700 bg-zinc-950 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    0x{op}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={() => onNavigateSection('automations')}

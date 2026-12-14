@@ -1,8 +1,8 @@
 /**
- * Generates a 100% custom BCSDIAL watchface binary for Watch S12 (NJ-LJ5, 240x294):
+ * Generates a custom BCSDIAL watchface binary for Watch S12 (NJ-LJ5, 240x294):
  * - Pure black background (#000000)
- * - Big crisp white digital time (HH:MM) centered
- * - White Portuguese weekday + day number (e.g. "DOM 13") below the time
+ * - Smooth, rounded, anti-aliased white digital time (HH:MM) centered
+ * - Rounded white Portuguese weekday + day number (e.g. "DOM 13") below the time
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,15 +10,11 @@ import path from 'node:path';
 const WIDTH = 240;
 const HEIGHT = 294;
 
-/**
- * Encodes an opaque 240x294 pure black background in BCSDIAL fmt=4 (RGB565 RLE).
- */
 function encodeSolidBlackFmt4(w, h) {
   const rowTable = Buffer.alloc(h * 4);
   const rows = [];
   let relOff = h * 4;
 
-  // Build single solid black row (RGB565 0x0000)
   const rowChunks = [];
   let rem = w;
   while (rem > 0) {
@@ -38,10 +34,6 @@ function encodeSolidBlackFmt4(w, h) {
   return Buffer.concat([rowTable, ...rows]);
 }
 
-/**
- * Encodes a grayscale alpha bitmap (0..255) rendered in pure white (RGB565 0xFFFF)
- * into BCSDIAL fmt=3 (ARGB8565 row-indexed RLE).
- */
 function encodeWhiteAlphaFmt3(w, h, alphaGrid) {
   const rowTable = Buffer.alloc(h * 4);
   const rows = [];
@@ -52,20 +44,17 @@ function encodeWhiteAlphaFmt3(w, h, alphaGrid) {
     let x = 0;
     while (x < w) {
       const a = alphaGrid[y * w + x];
-      // Check for RLE run of identical alpha
       let runLen = 1;
       while (x + runLen < w && runLen < 127 && alphaGrid[y * w + x + runLen] === a) {
         runLen++;
       }
 
       if (runLen >= 2 || a === 0) {
-        // RLE run: [0x80 | len] [alpha] [lo] [hi]
         const colorLo = a === 0 ? 0x00 : 0xff;
         const colorHi = a === 0 ? 0x00 : 0xff;
         rowBytes.push(0x80 | runLen, a, colorLo, colorHi);
         x += runLen;
       } else {
-        // Literal run of non-repeating pixels
         const litStart = x;
         let litLen = 1;
         while (x + litLen < w && litLen < 127) {
@@ -93,122 +82,297 @@ function encodeWhiteAlphaFmt3(w, h, alphaGrid) {
   return Buffer.concat([rowTable, ...rows]);
 }
 
-// Clean 5x7 pixel font for digits, colon, and Portuguese uppercase letters
-const FONT_5X7 = {
-  '0': ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
-  '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
-  '2': ['01110', '10001', '00001', '00110', '01000', '10000', '11111'],
-  '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
-  '4': ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
-  '5': ['11111', '10000', '11110', '00001', '00001', '10001', '01110'],
-  '6': ['01110', '10000', '11110', '10001', '10001', '10001', '01110'],
-  '7': ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
-  '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
-  '9': ['01110', '10001', '10001', '01111', '00001', '00010', '01100'],
-  ':': ['00000', '00100', '00100', '00000', '00100', '00100', '00000'],
-  A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
-  B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
-  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
-  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
-  G: ['01110', '10001', '10000', '10111', '10001', '10001', '01110'],
-  I: ['01110', '00100', '00100', '00100', '00100', '00100', '01110'],
-  M: ['10001', '11011', '10101', '10001', '10001', '10001', '10001'],
-  O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
-  Q: ['01110', '10001', '10001', '10001', '10101', '10010', '01101'],
-  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
-  S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
-  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
-  U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
-  X: ['10001', '10001', '01010', '00100', '01010', '10001', '10001'],
-};
+// --- SDF Primitives for Smooth Anti-Aliased Rounded Typography ---
+
+function distSegment(px, py, ax, ay, bx, by) {
+  const pax = px - ax;
+  const pay = py - ay;
+  const bax = bx - ax;
+  const bay = by - ay;
+  const denom = bax * bax + bay * bay;
+  const t = denom > 0 ? Math.max(0, Math.min(1, (pax * bax + pay * bay) / denom)) : 0;
+  const dx = pax - bax * t;
+  const dy = pay - bay * t;
+  return Math.hypot(dx, dy);
+}
 
 /**
- * Renders a smooth, rounded big digit (46x74) using thick geometric strokes
+ * Sample a smooth cubic Bezier curve into N line segments for SDF stroke rendering.
  */
-function renderBigDigit(digit, w = 46, h = 74) {
+function sampleCubic(p0, p1, p2, p3, steps = 16) {
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const mt = 1 - t;
+    const x =
+      mt * mt * mt * p0[0] +
+      3 * mt * mt * t * p1[0] +
+      3 * mt * t * t * p2[0] +
+      t * t * t * p3[0];
+    const y =
+      mt * mt * mt * p0[1] +
+      3 * mt * mt * t * p1[1] +
+      3 * mt * t * t * p2[1] +
+      t * t * t * p3[1];
+    pts.push([x, y]);
+  }
+  return pts;
+}
+
+/**
+ * Sample an elliptical arc from angle a0 to a1 (radians).
+ */
+function sampleArc(cx, cy, rx, ry, a0, a1, steps = 20) {
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = a0 + ((a1 - a0) * i) / steps;
+    pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+  }
+  return pts;
+}
+
+/**
+ * Renders a list of polylines (in normalized 0..100 x 0..160 glyph space)
+ * into a smooth anti-aliased alpha grid with rounded stroke caps & joins.
+ */
+function renderRoundedGlyph(polylines, w, h, strokeRadius, padX = 3, padY = 4) {
   const grid = new Uint8Array(w * h);
-  const t = 8; // stroke thickness
-  const pad = 4;
+  const scaleX = (w - padX * 2) / 100;
+  const scaleY = (h - padY * 2) / 160;
 
-  const fillRect = (x0, y0, x1, y1) => {
-    for (let y = Math.max(0, Math.floor(y0)); y < Math.min(h, Math.ceil(y1)); y++) {
-      for (let x = Math.max(0, Math.floor(x0)); x < Math.min(w, Math.ceil(x1)); x++) {
-        grid[y * w + x] = 255;
-      }
+  // Pre-transform polylines to pixel coordinates
+  const segs = [];
+  for (const poly of polylines) {
+    for (let i = 0; i < poly.length - 1; i++) {
+      segs.push([
+        padX + poly[i][0] * scaleX,
+        padY + poly[i][1] * scaleY,
+        padX + poly[i + 1][0] * scaleX,
+        padY + poly[i + 1][1] * scaleY,
+      ]);
     }
-  };
-
-  // 7-segment modern rounded layout
-  const left = pad;
-  const right = w - pad;
-  const top = pad;
-  const mid = Math.floor(h / 2);
-  const bot = h - pad;
-
-  const segs = {
-    '0': ['a', 'b', 'c', 'd', 'e', 'f'],
-    '1': ['b', 'c'],
-    '2': ['a', 'b', 'g', 'e', 'd'],
-    '3': ['a', 'b', 'g', 'c', 'd'],
-    '4': ['f', 'g', 'b', 'c'],
-    '5': ['a', 'f', 'g', 'c', 'd'],
-    '6': ['a', 'f', 'g', 'e', 'c', 'd'],
-    '7': ['a', 'b', 'c'],
-    '8': ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
-    '9': ['a', 'b', 'c', 'd', 'f', 'g'],
-  }[digit] || [];
-
-  for (const s of segs) {
-    if (s === 'a') fillRect(left, top, right, top + t);
-    if (s === 'd') fillRect(left, bot - t, right, bot);
-    if (s === 'g') fillRect(left, mid - t / 2, right, mid + t / 2);
-    if (s === 'f') fillRect(left, top, left + t, mid + t / 2);
-    if (s === 'e') fillRect(left, mid - t / 2, left + t, bot);
-    if (s === 'b') fillRect(right - t, top, right, mid + t / 2);
-    if (s === 'c') fillRect(right - t, mid - t / 2, right, bot);
   }
 
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let minD = Infinity;
+      const px = x + 0.5;
+      const py = y + 0.5;
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        const d = distSegment(px, py, s[0], s[1], s[2], s[3]);
+        if (d < minD) minD = d;
+      }
+      // Smooth 1.25px anti-aliased edge
+      const edge = strokeRadius - minD;
+      const alpha = Math.max(0, Math.min(255, Math.round(((edge + 0.65) / 1.3) * 255)));
+      grid[y * w + x] = alpha;
+    }
+  }
+
+  return grid;
+}
+
+// Smooth SF-Rounded style vector strokes (0..100 width, 0..160 height)
+const ROUNDED_GLYPHS = {
+  '0': [
+    // Pill-shaped oval
+    [
+      ...sampleArc(50, 42, 34, 34, Math.PI, Math.PI * 2, 16),
+      ...sampleArc(50, 118, 34, 34, 0, Math.PI, 16),
+      [16, 42],
+    ],
+  ],
+  '1': [
+    [
+      [26, 36],
+      [54, 10],
+      [54, 150],
+    ],
+    [
+      [28, 150],
+      [80, 150],
+    ],
+  ],
+  '2': [
+    [
+      ...sampleArc(50, 44, 33, 34, Math.PI * 1.12, Math.PI * 2.15, 20),
+      ...sampleCubic([80, 60], [72, 86], [34, 118], [18, 150], 14),
+      [84, 150],
+    ],
+  ],
+  '3': [
+    [
+      ...sampleArc(48, 42, 32, 32, Math.PI * 1.12, Math.PI * 2.5, 18),
+      [44, 74],
+    ],
+    [
+      [44, 74],
+      ...sampleArc(48, 114, 36, 36, -Math.PI * 0.5, Math.PI * 0.9, 20),
+    ],
+  ],
+  '4': [
+    [
+      [68, 150],
+      [68, 10],
+      [14, 104],
+      [86, 104],
+    ],
+  ],
+  '5': [
+    [
+      [80, 10],
+      [24, 10],
+      [20, 74],
+      ...sampleCubic([20, 74], [36, 60], [66, 62], [78, 78], 10),
+      ...sampleArc(48, 112, 36, 38, -Math.PI * 0.25, Math.PI * 0.88, 18),
+    ],
+  ],
+  '6': [
+    [
+      ...sampleCubic([74, 14], [44, 14], [16, 56], [16, 112], 16),
+      ...sampleArc(50, 112, 34, 38, Math.PI, Math.PI * 3, 24),
+    ],
+  ],
+  '7': [
+    [
+      [16, 10],
+      [84, 10],
+      ...sampleCubic([84, 10], [64, 52], [46, 98], [36, 150], 14),
+    ],
+  ],
+  '8': [
+    sampleArc(50, 42, 31, 32, 0, Math.PI * 2, 22),
+    sampleArc(50, 112, 35, 38, 0, Math.PI * 2, 24),
+  ],
+  '9': [
+    [
+      ...sampleArc(50, 48, 34, 38, 0, Math.PI * 2, 24),
+    ],
+    [
+      ...sampleCubic([84, 48], [84, 102], [58, 144], [26, 148], 16),
+    ],
+  ],
+  A: [
+    [[14, 150], [50, 12], [86, 150]],
+    [[26, 106], [74, 106]],
+  ],
+  B: [
+    [
+      [20, 150],
+      [20, 12],
+      [54, 12],
+      ...sampleArc(54, 44, 28, 32, -Math.PI / 2, Math.PI / 2, 14),
+      [20, 76],
+    ],
+    [
+      [54, 76],
+      ...sampleArc(54, 113, 32, 37, -Math.PI / 2, Math.PI / 2, 14),
+      [20, 150],
+    ],
+  ],
+  D: [
+    [
+      [20, 150],
+      [20, 12],
+      [48, 12],
+      ...sampleArc(48, 81, 38, 69, -Math.PI / 2, Math.PI / 2, 18),
+      [20, 150],
+    ],
+  ],
+  E: [
+    [[80, 12], [22, 12], [22, 150], [82, 150]],
+    [[22, 78], [72, 78]],
+  ],
+  G: [
+    [
+      ...sampleArc(52, 81, 36, 69, -Math.PI * 0.25, -Math.PI * 1.95, 22),
+      [86, 86],
+      [54, 86],
+    ],
+  ],
+  I: [
+    [[50, 12], [50, 150]],
+    [[26, 12], [74, 12]],
+    [[26, 150], [74, 150]],
+  ],
+  M: [
+    [[14, 150], [14, 14], [50, 96], [86, 14], [86, 150]],
+  ],
+  O: [
+    sampleArc(50, 81, 36, 69, 0, Math.PI * 2, 24),
+  ],
+  Q: [
+    sampleArc(50, 78, 36, 66, 0, Math.PI * 2, 24),
+    [[58, 118], [88, 152]],
+  ],
+  R: [
+    [
+      [22, 150],
+      [22, 12],
+      [54, 12],
+      ...sampleArc(54, 48, 30, 36, -Math.PI / 2, Math.PI / 2, 14),
+      [22, 84],
+    ],
+    [[54, 84], [84, 150]],
+  ],
+  S: [
+    [
+      ...sampleArc(52, 44, 30, 32, -Math.PI * 0.12, -Math.PI * 1.45, 16),
+      ...sampleArc(48, 114, 34, 36, -Math.PI * 0.5, Math.PI * 0.92, 18),
+    ],
+  ],
+  T: [
+    [[14, 12], [86, 12]],
+    [[50, 12], [50, 150]],
+  ],
+  U: [
+    [
+      [18, 12],
+      ...sampleArc(50, 114, 32, 36, Math.PI, 0, 16),
+      [82, 12],
+    ],
+  ],
+  X: [
+    [[18, 12], [82, 150]],
+    [[82, 12], [18, 150]],
+  ],
+};
+
+function renderBigRoundedDigit(digit, w = 48, h = 76) {
+  const polys = ROUNDED_GLYPHS[digit] || [];
+  const grid = renderRoundedGlyph(polys, w, h, 4.3, 4, 5);
   return encodeWhiteAlphaFmt3(w, h, grid);
 }
 
-function renderColon(w = 14, h = 74) {
+function renderRoundedColon(w = 14, h = 76) {
   const grid = new Uint8Array(w * h);
-  const fillDot = (cy) => {
-    for (let y = cy - 5; y <= cy + 5; y++) {
-      for (let x = 2; x < w - 2; x++) {
-        grid[y * w + x] = 255;
+  const cx = w / 2;
+  const r = 4.5;
+  for (const cy of [25, 51]) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+        const a = Math.max(0, Math.min(255, Math.round(((r - d + 0.65) / 1.3) * 255)));
+        if (a > grid[y * w + x]) grid[y * w + x] = a;
       }
     }
-  };
-  fillDot(24);
-  fillDot(50);
+  }
   return encodeWhiteAlphaFmt3(w, h, grid);
 }
 
-function renderTextSprite(text, scale = 3, padX = 2, padY = 2) {
-  const charW = 5 * scale;
-  const charH = 7 * scale;
-  const gap = scale;
-  const w = text.length * charW + Math.max(0, text.length - 1) * gap + padX * 2;
-  const h = charH + padY * 2;
+function renderRoundedWord(text, charW = 18, charH = 26, gap = 2, strokeR = 1.85) {
+  const w = text.length * charW + Math.max(0, text.length - 1) * gap;
+  const h = charH;
   const grid = new Uint8Array(w * h);
 
-  for (let ci = 0; ci < text.length; ci++) {
-    const ch = text[ci];
-    const glyph = FONT_5X7[ch];
-    if (!glyph) continue;
-    const ox = padX + ci * (charW + gap);
-    for (let gy = 0; gy < 7; gy++) {
-      for (let gx = 0; gx < 5; gx++) {
-        if (glyph[gy][gx] === '1') {
-          for (let sy = 0; sy < scale; sy++) {
-            for (let sx = 0; sx < scale; sx++) {
-              const px = ox + gx * scale + sx;
-              const py = padY + gy * scale + sy;
-              grid[py * w + px] = 255;
-            }
-          }
-        }
+  for (let i = 0; i < text.length; i++) {
+    const polys = ROUNDED_GLYPHS[text[i]] || [];
+    const sub = renderRoundedGlyph(polys, charW, charH, strokeR, 2, 2);
+    const ox = i * (charW + gap);
+    for (let y = 0; y < charH; y++) {
+      for (let x = 0; x < charW; x++) {
+        grid[y * w + ox + x] = sub[y * charW + x];
       }
     }
   }
@@ -217,7 +381,7 @@ function renderTextSprite(text, scale = 3, padX = 2, padY = 2) {
 
 // --- Build Sprite Data Pool ---
 const spriteDataChunks = [];
-const spriteTableEntries = []; // { w, h, rel, fmt }
+const spriteTableEntries = [];
 let currentRel = 0;
 
 function addSpriteData(w, h, fmt, buf) {
@@ -233,14 +397,14 @@ function pushSpriteRef(ref) {
   return idx;
 }
 
-// 0: Background (240x294 pure black fmt=4)
+// 0: Pure Black Background (240x294 fmt=4)
 const bgRef = addSpriteData(WIDTH, HEIGHT, 4, encodeSolidBlackFmt4(WIDTH, HEIGHT));
 const bgSpriteIdx = pushSpriteRef(bgRef);
 
-// Big digits 0..9 (46x74 fmt=3) — shared data pool, referenced 4 times (H1, H2, M1, M2)
+// Big rounded digits 0..9 (48x76 fmt=3)
 const bigDigitRefs = [];
 for (let d = 0; d <= 9; d++) {
-  bigDigitRefs.push(addSpriteData(46, 74, 3, renderBigDigit(String(d), 46, 74)));
+  bigDigitRefs.push(addSpriteData(48, 76, 3, renderBigRoundedDigit(String(d), 48, 76)));
 }
 
 const h1Start = spriteTableEntries.length;
@@ -252,14 +416,14 @@ for (let d = 0; d <= 9; d++) pushSpriteRef(bigDigitRefs[d]);
 const m2Start = spriteTableEntries.length;
 for (let d = 0; d <= 9; d++) pushSpriteRef(bigDigitRefs[d]);
 
-// Colon sprite (14x74 fmt=3)
-const colonRef = addSpriteData(14, 74, 3, renderColon(14, 74));
+// Rounded colon (14x76 fmt=3)
+const colonRef = addSpriteData(14, 76, 3, renderRoundedColon(14, 76));
 const colonSpriteIdx = pushSpriteRef(colonRef);
 
-// Small date digits 0..9 (scale=3 -> 19x25 fmt=3)
+// Small rounded date digits 0..9 (18x26 fmt=3)
 const smallDigitRefs = [];
 for (let d = 0; d <= 9; d++) {
-  const sp = renderTextSprite(String(d), 3, 2, 2);
+  const sp = renderRoundedWord(String(d), 18, 26, 0, 1.9);
   smallDigitRefs.push(addSpriteData(sp.w, sp.h, 3, sp.buf));
 }
 
@@ -268,17 +432,17 @@ for (let d = 0; d <= 9; d++) pushSpriteRef(smallDigitRefs[d]);
 const d2Start = spriteTableEntries.length;
 for (let d = 0; d <= 9; d++) pushSpriteRef(smallDigitRefs[d]);
 
-// Weekday sprites (14 entries = Sun..Sat x2 languages, matching dial-1/dial-3 cnt=0x0E)
+// Rounded Portuguese weekdays (14 entries = Sun..Sat x2)
 const weekdaysPt = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB'];
 const weekdayRefs = weekdaysPt.map((label) => {
-  const sp = renderTextSprite(label, 3, 2, 2);
+  const sp = renderRoundedWord(label, 18, 26, 2, 1.85);
   return addSpriteData(sp.w, sp.h, 3, sp.buf);
 });
 const weekdayStart = spriteTableEntries.length;
 for (let i = 0; i < 7; i++) pushSpriteRef(weekdayRefs[i]);
 for (let i = 0; i < 7; i++) pushSpriteRef(weekdayRefs[i]);
 
-// Preview sprite (reuse black bgRef)
+// Preview sprite
 const previewIdx = pushSpriteRef(bgRef);
 
 // --- Build Widget Table (16 bytes each) ---
@@ -294,15 +458,15 @@ function makeWidget(type, sprIdx, x, y, src, cnt) {
 }
 
 // Centered HH:MM layout on 240x294:
-// H1(16) + 46 + gap(4) + H2(66) + 46 + Colon(113, w=14) + M1(128) + 46 + gap(4) + M2(178) + 46 = 224 (16px margins!)
-// Below time at y=184: Weekday "DOM" (x=68, w=55) + Day "13" (x=132, x=152)
+// H1(14, w=48) + H2(64, w=48) + Colon(113, w=14) + M1(128, w=48) + M2(178, w=48) -> total 212px centered (14px margins)
+// Below time at y=184: Weekday "DOM" (x=66, w=58) + Day "13" (x=134, x=154)
 const widgets = [
   makeWidget(0x00, bgSpriteIdx, 0, 0, 0x00, 1),
-  makeWidget(0x01, h1Start, 16, 86, 0x0a, 17),
-  makeWidget(0x01, h2Start, 66, 86, 0x0b, 17),
-  makeWidget(0x00, colonSpriteIdx, 113, 86, 0x00, 1),
-  makeWidget(0x01, m1Start, 128, 86, 0x0c, 17),
-  makeWidget(0x01, m2Start, 178, 86, 0x0d, 17),
+  makeWidget(0x01, h1Start, 14, 84, 0x0a, 17),
+  makeWidget(0x01, h2Start, 64, 84, 0x0b, 17),
+  makeWidget(0x00, colonSpriteIdx, 113, 84, 0x00, 1),
+  makeWidget(0x01, m1Start, 128, 84, 0x0c, 17),
+  makeWidget(0x01, m2Start, 178, 84, 0x0d, 17),
   makeWidget(0x03, weekdayStart, 64, 184, 0x01, 14),
   makeWidget(0x01, d1Start, 134, 184, 0x10, 17),
   makeWidget(0x01, d2Start, 154, 184, 0x11, 17),
@@ -323,12 +487,11 @@ const spriteData = Buffer.concat(spriteDataChunks);
 const footer = Buffer.from('BCBC', 'ascii');
 const totalSize = 0x100 + widgetTable.length + spriteTable.length + spriteData.length + footer.length;
 
-// --- Build 256-byte Header ---
 const header = Buffer.alloc(0x100, 0xff);
-header.write('BCSDIAL20261213223000', 0, 'ascii');
+header.write('BCSDIAL20261213224000', 0, 'ascii');
 header[0x15] = 0x00;
 header[0x16] = 0x01;
-header.writeUInt16LE(0x2c99, 0x20);
+header.writeUInt16LE(0x2c9a, 0x20);
 header.writeUInt32LE(widgetTable.length, 0x22);
 header.writeUInt32LE(spriteTable.length, 0x26);
 header.writeUInt32LE(totalSize - 4, 0x40);
@@ -337,4 +500,4 @@ const finalBin = Buffer.concat([header, widgetTable, spriteTable, spriteData, fo
 const outPath = path.resolve('c:/DEV/SMART WATCH/public/watchfaces/minimal-white.bin');
 fs.writeFileSync(outPath, finalBin);
 
-console.log(`Generated ${outPath}: ${finalBin.length} bytes (${widgets.length} widgets, ${spriteTableEntries.length} sprites)`);
+console.log(`Generated rounded ${outPath}: ${finalBin.length} bytes (${widgets.length} widgets, ${spriteTableEntries.length} sprites)`);

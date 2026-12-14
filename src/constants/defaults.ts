@@ -38,7 +38,7 @@ export const DEFAULT_QUICK_COMMANDS: QuickCommandsConfig = {
       style: 'digital',
       hex: '',
       binUrl: './watchfaces/minimal-white.bin',
-      sizeLabel: '28 KB',
+      sizeLabel: '52 KB',
     },
     {
       id: 'wf-2',
